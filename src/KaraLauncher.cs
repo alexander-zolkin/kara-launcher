@@ -848,7 +848,7 @@ class MainForm : Form {
     // RTDistantShadowTrace* (32_Tiled, TemporalUpsample4X32_Tiled, LeakPlug32_Tiled, LeakPlugTemporalUpsample4X32_Tiled): hung the 4080 in heavy/open spots (DRED 2026-12-06)
     const string DIST = "a1b20bc47e3c9597,17829ac71aab4e8d,e8c962358d862e3f,afeea48bbb9913ad";
     const int SB = 76, TB = 44;
-    public const string LauncherVersion = "1.1.0";
+    public const string LauncherVersion = "1.1.1";
     const string Repo = "alexander-zolkin/kara-launcher";
     // the VODKA release the launcher installs, and Kara's RT fix built from its sources (rtfix/vodka-0.6.3 in the repository)
     const string VodkaVer = "0.6.3";
@@ -1213,7 +1213,7 @@ class MainForm : Form {
                 if (cMouse.SelectedIndex == 1) env["LARP_CONTROLS"] = "mnk";
                 // the output size, upscaler and frame generation by the environment: the first run has no settings.ini yet
                 env["LARP_RESOLUTION"] = cRes.SelectedItem;
-                if (cDlss.SelectedIndex < 4) { env["LARP_UPSCALER"] = "dlss"; env["LARP_UPSCALER_SCALE"] = new[] { "quality", "balanced", "performance", "ultra performance" }[cDlss.SelectedIndex]; } else env["LARP_UPSCALER"] = "off";
+                if (cDlss.SelectedIndex < 4) { env["LARP_UPSCALER"] = "dlss"; env["LARP_UPSCALER_SCALE"] = new[] { "0.667", "0.58", "0.5", "0.333" }[cDlss.SelectedIndex]; } else env["LARP_UPSCALER"] = "off";
                 env["LARP_FRAME_GENERATION"] = new[] { "off", "2x", "3x", "4x" }[cFg.SelectedIndex]; if (cFg.SelectedIndex > 0) env["LARP_FRAME_GENERATOR"] = cFg.SelectedIndex == 1 ? "dlss" : "mvfg";
                 env["LARP_REFLEX"] = "on";
                 // a new shader: Bandaid draws on without it (the object shows a moment late); "wait" = the draw waits for it, as in Larp
@@ -1235,7 +1235,7 @@ class MainForm : Form {
                 // VODKA takes the output size only from the environment: its settings.ini line is ignored
                 env["LARP_RESOLUTION"] = cRes.SelectedItem;
                 // the upscaler and frame generation too: the first run has no settings.ini yet
-                if (cDlss.SelectedIndex < 4) { env["LARP_UPSCALER"] = "dlss"; env["LARP_UPSCALER_SCALE"] = new[] { "quality", "balanced", "performance", "ultra performance" }[cDlss.SelectedIndex]; } else env["LARP_UPSCALER"] = "off";
+                if (cDlss.SelectedIndex < 4) { env["LARP_UPSCALER"] = "dlss"; env["LARP_UPSCALER_SCALE"] = new[] { "0.667", "0.58", "0.5", "0.333" }[cDlss.SelectedIndex]; } else env["LARP_UPSCALER"] = "off";
                 env["LARP_FRAME_GENERATION"] = new[] { "off", "2x", "3x", "4x" }[cFg.SelectedIndex]; if (cFg.SelectedIndex > 0) env["LARP_FRAME_GENERATOR"] = "dlss";
                 env["LARP_REFLEX"] = "on";
                 // RTX 20/30 have no DLSS frame generation of their own: VODKA's MFG-Unlocker gives it, as VODKA's launcher does
@@ -1565,7 +1565,7 @@ class MainForm : Form {
         if (verDirs.Count > 0) SwitchVersion(verDirs[Math.Max(0, at)]);
         if (at >= 0 && cVer.SelectedIndex != at) cVer.SelectedIndex = at;
         cVer.Invalidate();
-        status.Text = name + " установлен" + (gpuNvidia ? " с RT-фиксом Kara" : "") + ". Жми «Играть»: первый запуск собирает шейдеры несколько минут.";
+        status.Text = name + " установлен" + (gpuNvidia ? " с RT-фиксом Kara" : "") + ". Жми «Играть»: первый запуск 15–20 минут собирает шейдеры в меню, дальше старт меньше минуты.";
     }
     void CheckLauncherUpdate() {
         var th = new System.Threading.Thread(() => {
