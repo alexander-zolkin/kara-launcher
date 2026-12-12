@@ -872,7 +872,7 @@ class MainForm : Form {
     // RTDistantShadowTrace* (32_Tiled, TemporalUpsample4X32_Tiled, LeakPlug32_Tiled, LeakPlugTemporalUpsample4X32_Tiled): hung the 4080 in heavy/open spots (DRED 2026-12-06)
     const string DIST = "a1b20bc47e3c9597,17829ac71aab4e8d,e8c962358d862e3f,afeea48bbb9913ad";
     const int SB = 76, TB = 44;
-    public const string LauncherVersion = "1.2.2";
+    public const string LauncherVersion = "1.2.3";
     const string Repo = "alexander-zolkin/kara-launcher";
     // the VODKA release the launcher installs, and Kara's RT fix built from its sources (rtfix/vodka-0.6.3 in the repository)
     const string VodkaVer = "0.6.3";
@@ -1415,20 +1415,22 @@ class MainForm : Form {
         File.WriteAllText(p, IsVodka(dir) ? VodkaDefaultBindings : BandaidBindHeader, new UTF8Encoding(false));
     }
     static string IniGet(string[] lines, string key) {
+        string found = null;  // the last line of the key, as Bandaid reads it
         foreach (var line in lines) {
             var t = line.Trim(); if (t.Length == 0 || t[0] == ';' || t[0] == '#') continue;
             int eq = t.IndexOf('='); if (eq <= 0) continue;
-            if (string.Equals(t.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase)) return t.Substring(eq + 1).Trim();
+            if (string.Equals(t.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase)) found = t.Substring(eq + 1).Trim();
         }
-        return null;
+        return found;
     }
     static void IniSet(string path, string key, string value) {
         var lines = File.Exists(path) ? new List<string>(File.ReadAllLines(path)) : new List<string>();
-        bool done = false;
-        for (int i = 0; i < lines.Count && !done; i++) {
+        bool done = false;  // the first line of the key takes the value and later ones go: Bandaid reads the last, VODKA adds them up
+        for (int i = 0; i < lines.Count; i++) {
             var t = lines[i].Trim(); if (t.Length == 0 || t[0] == ';' || t[0] == '#') continue;
             int eq = t.IndexOf('='); if (eq <= 0) continue;
-            if (string.Equals(t.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase)) { lines[i] = key + " = " + value; done = true; }
+            if (!string.Equals(t.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!done) { lines[i] = key + " = " + value; done = true; } else { lines.RemoveAt(i); i--; }
         }
         if (!done) lines.Add(key + " = " + value);
         string tmp = path + ".tmp";  // whole beside it, then in its place: a full disk or a crash leaves the old file
@@ -1512,9 +1514,10 @@ class MainForm : Form {
         bindPanel.ResumeLayout();
     }
     void Rebind(Button bt, string key, string label) {
-        string p = BindPath(larpDir); if (p == null) return;
+        string dir = larpDir, p = BindPath(dir); if (p == null) return;
         using (var kc = new KeyCapture(label)) {
             if (kc.ShowDialog(this) != DialogResult.OK || kc.Result == null) return;
+            if (dir != larpDir || bt.IsDisposed) return;  // the build changed while the dialog was open (an install finished): nothing to write
             try {
                 EnsureBindFile(larpDir);
                 string val = kc.Result; bool vd = IsVodka(larpDir);
