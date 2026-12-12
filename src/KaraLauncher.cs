@@ -860,7 +860,7 @@ class MainForm : Form {
     // RTDistantShadowTrace* (32_Tiled, TemporalUpsample4X32_Tiled, LeakPlug32_Tiled, LeakPlugTemporalUpsample4X32_Tiled): hung the 4080 in heavy/open spots (DRED 2026-12-06)
     const string DIST = "a1b20bc47e3c9597,17829ac71aab4e8d,e8c962358d862e3f,afeea48bbb9913ad";
     const int SB = 76, TB = 44;
-    public const string LauncherVersion = "1.2.0";
+    public const string LauncherVersion = "1.2.1";
     const string Repo = "alexander-zolkin/kara-launcher";
     // the VODKA release the launcher installs, and Kara's RT fix built from its sources (rtfix/vodka-0.6.3 in the repository)
     const string VodkaVer = "0.6.3";
@@ -1206,7 +1206,7 @@ class MainForm : Form {
             if (installing) { status.Text = "Идёт установка — подожди немного."; return; }
             if (!GameOk() && !AskGameDir()) return;
             if (verDirs.Count == 0 || (!IsBandaid(larpDir) && !IsVodka(larpDir) && !File.Exists(Path.Combine(larpDir, @"bin\larp.exe")))) { OfferInstall(); return; }
-            if (Process.GetProcessesByName("larp").Length + Process.GetProcessesByName("larp-kara").Length + Process.GetProcessesByName("bandaid").Length + Process.GetProcessesByName("vodka").Length > 0) { status.Text = "Игра уже запущена."; return; }
+            if (GameRunning()) { status.Text = "Игра уже запущена."; return; }
             bool bd = IsBandaid(larpDir), vd = IsVodka(larpDir); warmDone = false;
             // Bandaid: the warm button starts it with every listed pipeline made at the start, and closes it when they are (WatchBandaidWarm)
             string title = Path.Combine(gameDir, "game_scarlett_master.exe");
@@ -1642,7 +1642,10 @@ class MainForm : Form {
             if (ans == DialogResult.Yes) { StartInstall(kind); return; }
         }
     }    static bool GameRunning() {
-        foreach (var n in new[] { "vodka", "bandaid", "larp", "larp-kara" }) if (Process.GetProcessesByName(n).Length > 0) return true;
+        foreach (var n in new[] { "vodka", "bandaid", "larp", "larp-kara" })
+            foreach (var p in Process.GetProcessesByName(n)) {
+                try { if (!p.HasExited) return true; } catch { return true; }  // one that has exited but whose teardown hangs in the driver no longer counts
+            }
         return false;
     }
     // ---- the first run: the game's folder, the card, installing VODKA or Bandaid ----
