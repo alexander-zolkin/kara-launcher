@@ -16,6 +16,8 @@ using System.Windows.Forms;
 
 static class App {
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
     [STAThread] static void Main(string[] a) {
         try { SetProcessDPIAware(); } catch { }
         using (var dg = Graphics.FromHwnd(IntPtr.Zero)) UI.S = Math.Max(1f, dg.DpiX / 96f);
@@ -28,7 +30,17 @@ static class App {
             bool mine;
             try { mine = one.WaitOne(Array.IndexOf(a, "--updated") >= 0 ? 20000 : 0); } catch (System.Threading.AbandonedMutexException) { mine = true; }
             if (!mine && Array.IndexOf(a, "--install-only") >= 0) { Environment.ExitCode = 3; return; }  // another launcher has this folder
-            if (!mine) { MessageBox.Show("Kara Launcher уже открыт: переключись на его окно.", "Kara Launcher", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            if (!mine) {
+                int me = Process.GetCurrentProcess().Id;
+                foreach (var other in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Application.ExecutablePath))) {
+                    try {
+                        if (other.Id == me || other.MainWindowHandle == IntPtr.Zero || !string.Equals(Path.GetFullPath(other.MainModule.FileName), Path.GetFullPath(Application.ExecutablePath), StringComparison.OrdinalIgnoreCase)) continue;
+                        ShowWindow(other.MainWindowHandle, 9); SetForegroundWindow(other.MainWindowHandle); return;  // 9: restore
+                    } catch { }
+                }
+                MessageBox.Show("Kara Launcher уже открыт: переключись на его окно.", "Kara Launcher", MessageBoxButtons.OK, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, MessageBoxOptions.DefaultDesktopOnly);
+                return;
+            }
         }
         var f = new MainForm();
         int si = Array.IndexOf(a, "--snapshot");
@@ -860,7 +872,7 @@ class MainForm : Form {
     // RTDistantShadowTrace* (32_Tiled, TemporalUpsample4X32_Tiled, LeakPlug32_Tiled, LeakPlugTemporalUpsample4X32_Tiled): hung the 4080 in heavy/open spots (DRED 2026-12-06)
     const string DIST = "a1b20bc47e3c9597,17829ac71aab4e8d,e8c962358d862e3f,afeea48bbb9913ad";
     const int SB = 76, TB = 44;
-    public const string LauncherVersion = "1.2.1";
+    public const string LauncherVersion = "1.2.2";
     const string Repo = "alexander-zolkin/kara-launcher";
     // the VODKA release the launcher installs, and Kara's RT fix built from its sources (rtfix/vodka-0.6.3 in the repository)
     const string VodkaVer = "0.6.3";
@@ -1305,6 +1317,8 @@ class MainForm : Form {
             proc.OutputDataReceived += toLog; proc.ErrorDataReceived += toLog; proc.BeginOutputReadLine(); proc.BeginErrorReadLine();
             if (bd && preload) WatchBandaidWarm(log, proc);
             status.Text = preload ? "Прогрев идёт: окно игры закроется само, когда всё соберётся." : bd ? "Bandaid запущен, копия сейвов — в Saves\\Bandaid-auto. Приятной игры!" : vd ? "VODKA запущен, копия сейвов — в Saves\\Vodka-auto. Приятной игры!" : "Игра запущена. Приятной игры!";
+            if (!File.Exists(iniPath) && (cDetail.SelectedIndex != 0 || cRefl.SelectedIndex != 0 || cShadow.SelectedIndex != 0))
+                status.Text += " Детали, отражения и подсветка теней сработают со второго запуска: файл настроек игра создаёт при первом.";
             play.Enabled = false; warm.Enabled = false; play.Invalidate(); warm.Invalidate();
             WindowState = FormWindowState.Minimized;
             proc.Exited += (s, e) => BeginInvoke((Action)(() => {
@@ -1490,7 +1504,7 @@ class MainForm : Form {
             if (val == null) val = vd ? (IniGet(defs, key) ?? "none") : rows[i][2];
             int x = (i % 2) * 476, y = (i / 2) * 40;
             var lb = new Label { Text = label, Font = UI.LF(9.5f), ForeColor = UI.Soft, BackColor = UI.Card, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft, Location = new Point(Sc(x + 4), Sc(y + 2)), Size = new Size(Sc(236), Sc(34)) };
-            var bt = new Button { Text = val, Font = UI.LF(9.5f, FontStyle.Bold), ForeColor = UI.Fg, BackColor = UI.Card2, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Location = new Point(Sc(x + 244), Sc(y + 2)), Size = new Size(Sc(200), Sc(34)), TabStop = false };
+            var bt = new Button { Text = KeyText(val), Font = UI.LF(9.5f, FontStyle.Bold), ForeColor = UI.Fg, BackColor = UI.Card2, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Location = new Point(Sc(x + 244), Sc(y + 2)), Size = new Size(Sc(200), Sc(34)), TabStop = false };
             bt.FlatAppearance.BorderColor = UI.Line2; bt.FlatAppearance.MouseOverBackColor = UI.Line; bt.FlatAppearance.MouseDownBackColor = UI.Line2;
             bt.Click += (s, e) => Rebind((Button)s, key, label);
             bindPanel.Controls.Add(lb); bindPanel.Controls.Add(bt);
@@ -1505,8 +1519,12 @@ class MainForm : Form {
                 EnsureBindFile(larpDir);
                 string val = kc.Result; bool vd = IsVodka(larpDir);
                 if (!vd && val != "none") { string was = IniGet(File.ReadAllLines(p), key); int bar = was == null ? -1 : was.IndexOf('|'); if (bar >= 0) val += " " + was.Substring(bar); }  // Bandaid's "| tap" and the like stay
-                IniSet(p, key, val); bt.Text = kc.Result;
-                status.Text = !vd && val == "none" && (key == "shoot" || key == "aim") ? label + ": в Bandaid прицел и выстрел всё равно остаются на кнопках мыши." : label + ": " + kc.Result + " (" + Path.GetFileName(p) + ")";
+                IniSet(p, key, val); bt.Text = KeyText(kc.Result);
+                string clash = Clash(p, vd, key, kc.Result);
+                status.Text = !vd && val == "none" && (key == "shoot" || key == "aim") ? label + ": в Bandaid прицел и выстрел всё равно остаются на кнопках мыши."
+                    : clash != null ? label + ": " + kc.Result + ". Эта клавиша уже стоит на " + clash + " — в игре сработает и то, и то."
+                    : label + ": " + kc.Result + " (" + Path.GetFileName(p) + ")";
+                bindCard.Desc = status.Text; bindCard.Invalidate();  // said on this page too: the status line is on the home page
             }
             catch (Exception ex) { status.Text = "Не удалось записать: " + ex.Message; }
         }
@@ -1527,6 +1545,20 @@ class MainForm : Form {
             }
             status.Text = "Мышь: записано в " + Path.GetFileName(p) + ".";
         } catch (Exception ex) { status.Text = "Не удалось записать раскладку: " + ex.Message; }
+    }    static string KeyText(string v) { return v == null || v.Trim().Length == 0 || v.Trim().Equals("none", StringComparison.OrdinalIgnoreCase) ? "—" : v; }
+    // the other actions of the page the key already presses: VODKA presses all of them; Bandaid takes a key bound in the
+    // file off the defaults by itself, so there only the file's own lines count
+    string Clash(string p, bool vd, string key, string k) {
+        if (k == null || k == "none") return null;
+        string[] now; try { now = File.ReadAllLines(p); } catch { return null; }
+        string[] defs = VodkaDefaultBindings.Split(new[] { "\r\n" }, StringSplitOptions.None);
+        var hit = new List<string>();
+        foreach (var row in vd ? VodkaRows : BandaidRows) {
+            if (row[0] == key) continue;
+            string v = IniGet(now, row[0]); if (v == null && vd) v = IniGet(defs, row[0]); if (v == null) continue;
+            foreach (var part in v.Split('|')[0].Split(',')) if (part.Trim().Equals(k, StringComparison.OrdinalIgnoreCase)) { hit.Add("«" + row[1] + "»"); break; }
+        }
+        return hit.Count == 0 ? null : string.Join(", ", hit.ToArray());
     }    // ---- the launcher updating itself from its GitHub releases, and its builds to the versions it pins ----
     GlowButton updBtn; string updVersion, updUrl, updSha; public string UpdatedFrom; public bool AutoUpdate;
     static string Str(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : ""; }
@@ -1697,7 +1729,7 @@ class MainForm : Form {
         try { return AskGameDirNow(); } finally { asking = false; }
     }
     bool AskGameDirNow() {
-        using (var dlg = new OpenFileDialog { Title = "Укажи game_scarlett_master.exe в папке дампа игры", Filter = "Игра (game_scarlett_master.exe)|game_scarlett_master.exe|Программы (*.exe)|*.exe", CheckFileExists = true, Multiselect = false, RestoreDirectory = true }) {
+        using (var dlg = new OpenFileDialog { Title = "Укажи game_scarlett_master.exe в папке дампа игры", Filter = "Игра|game_scarlett_master.exe|Программы|*.exe", CheckFileExists = true, Multiselect = false, RestoreDirectory = true }) {
             if (GameOk()) dlg.InitialDirectory = gameDir;
             while (dlg.ShowDialog(this) == DialogResult.OK) {
                 string p = Path.GetDirectoryName(dlg.FileName);
@@ -1767,7 +1799,7 @@ class MainForm : Form {
         Say("Распаковываю VODKA " + VodkaVer + "…");
         ZipFile.ExtractToDirectory(zip, bin);
         if (!File.Exists(Path.Combine(bin, "vodka.exe"))) throw new Exception("в архиве VODKA нет vodka.exe");
-        Say("Ставлю D3D12, DLSS, Streamline, FSR и SDL3 (скрипт VODKA, 1–3 минуты)…");
+        Say("Ставлю D3D12, DLSS, Streamline, FSR и SDL3 (скрипт VODKA; 2–8 минут, как быстро отдаёт GitHub)…");
         RunRuntimes(bin, Path.Combine(tmp, "install.log"));
         bool fixedRt = false;
         if (gpuNvidia) { Say("Накладываю RT-фикс Kara…"); ApplyRtFix(bin, Path.Combine(dl, "kara-rtfix-vodka-" + VodkaVer + ".zip"), RtfixUrl, RtfixSha); fixedRt = true; }
@@ -1806,7 +1838,7 @@ class MainForm : Form {
             fixedRt ? "•  + RT-фикс Kara: 11 шейдеров света и теней с непрозрачными лучами (larpcity/larp #3813); оригиналы в bin\\shader-replace-orig" : "•  RT-фикс Kara не наложен (видеокарта не NVIDIA)",
             "•  D3D12, DLSS, FSR и Streamline — из архива Bandaid",
             "•  Установлено Kara Launcher " + LauncherVersion + " " + DateTime.Now.ToString("dd.MM.yyyy HH:mm"),
-            "•  Быстрее Larp за счёт работы процессора; первый запуск собирает только нужные шейдеры, остальные — по ходу игры" }, new UTF8Encoding(true));
+            "•  Быстрее Larp за счёт работы процессора; первый запуск около 15 минут собирает шейдеры в меню, дальше старт меньше минуты" }, new UTF8Encoding(true));
         return Settle(dir, tmp);
     }
     // publish the new build, then bring the shader cache, logs and key bindings over from what it replaces (the same
@@ -1921,7 +1953,7 @@ class MainForm : Form {
         if (verDirs.Count > 0) SwitchVersion(verDirs[Math.Max(0, at)]);
         if (at >= 0 && cVer.SelectedIndex != at) cVer.SelectedIndex = at;
         cVer.Invalidate();
-        status.Text = name + " установлен" + (gpuNvidia ? " с RT-фиксом Kara" : "") + ". Жми «Играть»: первый запуск 15–20 минут собирает шейдеры в меню, дальше старт меньше минуты.";
+        status.Text = name + " установлен" + (gpuNvidia ? " с RT-фиксом Kara" : "") + ". Жми «ИГРАТЬ»: первый запуск " + (kind == "bandaid" ? "около 15 минут" : "15–20 минут") + " собирает шейдеры в меню, дальше старт меньше минуты.";
     }
     void WriteIni() {
         if (!File.Exists(iniPath)) return;

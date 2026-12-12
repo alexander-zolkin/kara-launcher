@@ -8,7 +8,7 @@
 
 ## Как начать
 
-1. Скачай `KaraLauncher-1.2.1.zip` из [Releases](https://github.com/alexander-zolkin/kara-launcher/releases/latest) и распакуй в любую папку, например `C:\Games\KaraLauncher`. Под сборку и кэш шейдеров нужно около 6 ГБ на каждую сборку.
+1. Скачай `KaraLauncher-1.2.2.zip` из [Releases](https://github.com/alexander-zolkin/kara-launcher/releases/latest) и распакуй в любую папку, например `C:\Games\KaraLauncher`. Под сборку и кэш шейдеров нужно около 6 ГБ на каждую сборку.
 2. Запусти `KaraLauncher.exe`. Программа без подписи, поэтому Windows может предупредить: «Подробнее» → «Выполнить в любом случае».
 3. Укажи `game_scarlett_master.exe` в папке дампа игры.
 4. Согласись скачать VODKA (около 17 МБ и ещё около 200 МБ рантаймов). Bandaid (около 150 МБ) ставится кнопкой на странице «Сборка». Можно поставить обе и переключаться между ними на главной.
@@ -86,7 +86,7 @@ Kara Launcher is a one-window launcher for [VODKA](https://github.com/skuza-oss/
 
 **No game files are included.** You need your own dump of the game: the folder with `game_scarlett_master.exe`.
 
-1. Download `KaraLauncher-1.2.1.zip` from [Releases](https://github.com/alexander-zolkin/kara-launcher/releases/latest) and unpack it anywhere (about 6 GB free per build for it and its shader cache).
+1. Download `KaraLauncher-1.2.2.zip` from [Releases](https://github.com/alexander-zolkin/kara-launcher/releases/latest) and unpack it anywhere (about 6 GB free per build for it and its shader cache).
 2. Run `KaraLauncher.exe` (it is unsigned: SmartScreen → More info → Run anyway).
 3. Pick `game_scarlett_master.exe` in your game dump.
 4. Agree to download VODKA; Bandaid installs from the «Сборка» (Build) page. You can have both and switch on the home page.
