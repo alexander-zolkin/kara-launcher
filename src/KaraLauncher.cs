@@ -1,0 +1,1540 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Security.Cryptography;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Windows.Forms;
+
+static class App {
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [STAThread] static void Main(string[] a) {
+        try { SetProcessDPIAware(); } catch { }
+        using (var dg = Graphics.FromHwnd(IntPtr.Zero)) UI.S = Math.Max(1f, dg.DpiX / 96f);
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        var f = new MainForm();
+        int si = Array.IndexOf(a, "--snapshot");
+        if (si >= 0 && si + 1 < a.Length) { f.Snapshot(a[si + 1]); return; }
+        if (Array.IndexOf(a, "--install-only") >= 0) { Environment.ExitCode = f.InstallHeadless(); return; }
+        if (Array.IndexOf(a, "--install") >= 0) f.AutoInstall = true;
+        if (Array.IndexOf(a, "--play") >= 0) f.Shown += (s, e) => f.PlayNow();
+        if (Array.IndexOf(a, "--preload") >= 0) f.Shown += (s, e) => f.PreloadNow();
+        Application.Run(f);
+    }
+}
+
+static class UI {
+    public static readonly Color Bg = Color.FromArgb(13, 13, 18), Side = Color.FromArgb(17, 17, 24), Card = Color.FromArgb(23, 23, 31),
+        Card2 = Color.FromArgb(32, 32, 43), Line = Color.FromArgb(44, 44, 58), Accent = Color.FromArgb(255, 79, 168),
+        Accent2 = Color.FromArgb(255, 154, 60), Fg = Color.FromArgb(238, 238, 243), Muted = Color.FromArgb(140, 140, 160), Pop = Color.FromArgb(27, 27, 37), Soft = Color.FromArgb(205, 205, 216), Line2 = Color.FromArgb(60, 60, 78);
+    public static float S = 1f; static string sans, sansDisp, icons; static PrivateFontCollection pfc; static FontFamily script;
+    static bool Has(string n) { try { using (var f = new FontFamily(n)) return true; } catch { return false; } }
+    static void Init() {
+        if (sans != null) return;
+        sans = Has("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+        sansDisp = Has("Segoe UI Variable Display") ? "Segoe UI Variable Display" : "Segoe UI";
+        icons = Has("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
+        try {
+            string p = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"fonts\Yellowtail-Regular.ttf");
+            if (File.Exists(p)) { pfc = new PrivateFontCollection(); pfc.AddFontFile(p); script = pfc.Families[0]; }
+        } catch { script = null; }
+    }
+    public static Font F(float size, FontStyle st = FontStyle.Regular) { Init(); return new Font(sans, size * 96f / 72f, st, GraphicsUnit.Pixel); }
+    public static Font LF(float size, FontStyle st = FontStyle.Regular) { Init(); return new Font(sans, size * 96f / 72f * S, st, GraphicsUnit.Pixel); }
+    public static Font LD(float size, FontStyle st = FontStyle.Bold) { Init(); return new Font(sansDisp, size * 96f / 72f * S, st, GraphicsUnit.Pixel); }
+    public static Font D(float size, FontStyle st = FontStyle.Bold) { Init(); return new Font(sansDisp, size * 96f / 72f, st, GraphicsUnit.Pixel); }
+    public static Font Icon(float size) { Init(); return new Font(icons, size * 96f / 72f, FontStyle.Regular, GraphicsUnit.Pixel); }
+    public static Font Script(float size) { Init(); return script != null ? new Font(script, size * 96f / 72f, FontStyle.Regular, GraphicsUnit.Pixel) : new Font("Segoe Script", size * 0.8f * 96f / 72f, FontStyle.Bold, GraphicsUnit.Pixel); }
+    public static GraphicsPath Round(RectangleF r, float rad) {
+        var p = new GraphicsPath(); float d = rad * 2;
+        if (rad <= 0) { p.AddRectangle(r); return p; }
+        p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90); p.CloseFigure(); return p;
+    }
+    public static void Hq(Graphics g) { g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.InterpolationMode = InterpolationMode.HighQualityBicubic; }
+    public static Color Mix(Color a, Color b, float t) { return Color.FromArgb((int)(a.A + (b.A - a.A) * t), (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t)); }
+    public static float Ease(float t) { t = Math.Max(0f, Math.Min(1f, t)); return t * t * (3f - 2f * t); }
+    // "main  · note" or "main (note)": the note drawn after the main text, quieter; "новая" as a small pill
+    public static void Split(string s, out string main, out string note) {
+        main = s; note = "";
+        int i = s.IndexOf("  · ", StringComparison.Ordinal);
+        if (i > 0) { main = s.Substring(0, i); note = s.Substring(i + 4).Replace("  · ", " · "); return; }
+        int j = s.LastIndexOf(" (", StringComparison.Ordinal);
+        if (j > 0 && s.EndsWith(")")) { main = s.Substring(0, j); note = s.Substring(j + 2, s.Length - j - 3); }
+    }
+    public static void Item(Graphics g, string s, Font f, Color fg, RectangleF r, float a = 1f) {
+        string main, note; Split(s, out main, out note);
+        if (note.Length == 0) { Text(g, s, f, fg, r); return; }
+        float mw = g.MeasureString(main, f).Width;
+        if (mw > r.Width - 40) { Text(g, main, f, fg, r); return; }
+        Text(g, main, f, fg, new RectangleF(r.X, r.Y, mw + 2, r.Height));
+        float x = r.X + mw + 2; bool pill = note == "новая";
+        using (var nf = F(pill ? 7.5f : 8.5f, pill ? FontStyle.Bold : FontStyle.Regular)) {
+            if (pill) {
+                float nw = g.MeasureString(note, nf).Width;
+                var pr = new RectangleF(x + 4, r.Y + r.Height / 2 - 9, nw + 8, 18);
+                using (var p = Round(pr, 9)) using (var b = new SolidBrush(Color.FromArgb((int)(46 * a), Accent))) g.FillPath(b, p);
+                Text(g, note, nf, Color.FromArgb((int)(255 * a), Accent), pr, StringAlignment.Center);
+            } else Text(g, note, nf, Color.FromArgb((int)(255 * a), Muted), new RectangleF(x + 2, r.Y + 1, Math.Max(0f, r.Right - x - 2), r.Height));
+        }
+    }
+    public static void Text(Graphics g, string s, Font f, Color c, RectangleF r, StringAlignment h = StringAlignment.Near, StringAlignment v = StringAlignment.Center) {
+        using (var b = new SolidBrush(c)) using (var sf = new StringFormat { Alignment = h, LineAlignment = v, Trimming = StringTrimming.EllipsisCharacter }) { if (r.Height < 40) sf.FormatFlags |= StringFormatFlags.NoWrap; g.DrawString(s, f, b, r, sf); }
+    }
+}
+
+// a value that eases between 0 and 1 on one shared ~60 Hz timer, repainting its control as it goes
+class Anim {
+    public static bool Off;   // snapshots: no animation, every value at once where it goes
+    static readonly List<Anim> live = new List<Anim>(); static Timer timer;
+    public float V, To; readonly Control owner; readonly float step;
+    public Anim(Control owner, float ms) { this.owner = owner; step = 15f / Math.Max(15f, ms); }
+    public void Set(float v) { V = To = v; live.Remove(this); }
+    public void Go(float to) {
+        To = to; if (Off) { V = to; return; }
+        if (V == To) return;
+        if (!live.Contains(this)) live.Add(this);
+        if (timer == null) { timer = new Timer { Interval = 15 }; timer.Tick += Tick; }
+        if (!timer.Enabled) timer.Start();
+    }
+    static void Tick(object s, EventArgs e) {
+        for (int i = live.Count - 1; i >= 0; i--) {
+            var a = live[i];
+            if (a.owner.IsDisposed) { live.RemoveAt(i); continue; }
+            float d = a.To - a.V;
+            if (Math.Abs(d) <= a.step) { a.V = a.To; live.RemoveAt(i); } else a.V += d > 0 ? a.step : -a.step;
+            a.owner.Invalidate();
+        }
+        if (live.Count == 0) timer.Stop();
+    }
+}
+
+class Smooth : Control {
+    protected bool hover, down; protected readonly Anim hovA; protected virtual bool Fades { get { return false; } }
+    protected float LW { get { return Width / UI.S; } }
+    protected float LH { get { return Height / UI.S; } }
+    public Smooth() {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true); hovA = new Anim(this, 170);
+        BackColor = UI.Bg; ForeColor = UI.Fg;
+    }
+    protected override void OnMouseEnter(EventArgs e) { hover = true; if (Fades) hovA.Go(1); Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; if (Fades) hovA.Go(0); Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+}
+
+class DarkColors : ProfessionalColorTable {
+    public override Color ToolStripDropDownBackground { get { return UI.Card2; } }
+    public override Color MenuBorder { get { return UI.Line; } }
+    public override Color MenuItemBorder { get { return Color.FromArgb(90, UI.Accent); } }
+    public override Color MenuItemSelected { get { return Color.FromArgb(70, UI.Accent); } }
+    public override Color MenuItemSelectedGradientBegin { get { return Color.FromArgb(70, UI.Accent); } }
+    public override Color MenuItemSelectedGradientEnd { get { return Color.FromArgb(70, UI.Accent); } }
+    public override Color ImageMarginGradientBegin { get { return UI.Card2; } }
+    public override Color ImageMarginGradientMiddle { get { return UI.Card2; } }
+    public override Color ImageMarginGradientEnd { get { return UI.Card2; } }
+    public override Color SeparatorDark { get { return UI.Line; } }
+}
+
+class DarkSelect : Smooth {
+    public readonly List<string> Items = new List<string>();
+    int sel = -1; bool open; DateTime closedAt = DateTime.MinValue; readonly Anim openA;
+    public event EventHandler SelectedIndexChanged;
+    protected override bool Fades { get { return true; } }
+    public DarkSelect(string[] items) { Items.AddRange(items); sel = 0; Cursor = Cursors.Hand; Font = UI.F(10f); BackColor = UI.Card; openA = new Anim(this, 180); }
+    public int SelectedIndex { get { return sel; } set { if (value < 0 || value >= Items.Count || value == sel) return; sel = value; Invalidate(); if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty); } }
+    public string SelectedItem { get { return sel >= 0 && sel < Items.Count ? Items[sel] : ""; } }
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; UI.Hq(g); g.Clear(BackColor); g.ScaleTransform(UI.S, UI.S);
+        float o = UI.Ease(openA.V), h = Math.Max(UI.Ease(hovA.V), o);
+        var r = new RectangleF(0.5f, 0.5f, LW - 1.5f, LH - 1.5f);
+        using (var p = UI.Round(r, 10)) {
+            using (var b = new SolidBrush(UI.Mix(UI.Card2, UI.Mix(UI.Card2, UI.Accent, 0.09f), h))) g.FillPath(b, p);
+            using (var pen = new Pen(UI.Mix(UI.Line, UI.Mix(UI.Line, UI.Accent, 0.75f), h), 1f)) g.DrawPath(pen, p);
+        }
+        UI.Item(g, SelectedItem, Font, UI.Fg, new RectangleF(12, 0, LW - 44, LH));
+        // the chevron turns over while the list is open
+        var st = g.Save(); g.TranslateTransform(LW - 21, LH / 2); g.RotateTransform(180f * o);
+        using (var pen = new Pen(UI.Mix(UI.Muted, UI.Accent, h), 1.6f)) { pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round; g.DrawLines(pen, new[] { new PointF(-4.5f, -2f), new PointF(0f, 2.5f), new PointF(4.5f, -2f) }); }
+        g.Restore(st);
+    }
+    protected override void OnClick(EventArgs e) {
+        base.OnClick(e);
+        // the click that closed the list (on this box, outside the list) does not open it again
+        if (open || (DateTime.Now - closedAt).TotalMilliseconds < 300) return;
+        int gap = (int)Math.Round(6 * UI.S);
+        var list = new DropList(Items, sel) { Font = Font, Size = new Size(Width, DropList.HeightFor(Items.Count)) };
+        bool up = PointToScreen(new Point(0, Height + gap)).Y + list.Height > Screen.FromControl(this).WorkingArea.Bottom;
+        list.Up = up;
+        var pop = new DropPopup(list);
+        list.Picked += i => { pop.Close(ToolStripDropDownCloseReason.ItemClicked); SelectedIndex = i; };
+        pop.Closed += (s, a) => { open = false; closedAt = DateTime.Now; openA.Go(0); BeginInvoke((Action)(() => pop.Dispose())); };
+        open = true; openA.Go(1);
+        pop.Show(this, up ? new Point(0, -list.Height - gap) : new Point(0, Height + gap));
+        list.Focus();
+    }
+}
+
+// the list under a select: rows the full width, a soft highlight that fades between rows, the chosen row marked
+class DropList : Control {
+    public const int IH = 38, PadV = 6, PadH = 6;
+    readonly List<string> items; readonly int sel; int hot = -1; readonly Anim show; readonly Anim[] ia; public bool Up;
+    public event Action<int> Picked;
+    public static int HeightFor(int n) { return (int)Math.Ceiling((PadV * 2 + n * IH) * UI.S); }
+    public DropList(List<string> items, int sel) {
+        this.items = items; this.sel = sel;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Selectable, true);
+        BackColor = UI.Pop; ForeColor = UI.Fg; Cursor = Cursors.Hand;
+        ia = new Anim[items.Count]; for (int i = 0; i < ia.Length; i++) ia[i] = new Anim(this, 120);
+        show = new Anim(this, 150); show.Go(1);
+    }
+    public void Preview(int h) { show.Set(1); SetHot(h); if (h >= 0) ia[h].Set(1); }
+    void SetHot(int h) { if (h == hot) return; if (hot >= 0) ia[hot].Go(0); hot = h; if (h >= 0) ia[h].Go(1); }
+    int At(int y) { int i = (int)Math.Floor((y / UI.S - PadV) / IH); return i >= 0 && i < items.Count ? i : -1; }
+    protected override void OnMouseMove(MouseEventArgs e) { SetHot(At(e.Y)); base.OnMouseMove(e); }
+    protected override void OnMouseLeave(EventArgs e) { SetHot(-1); base.OnMouseLeave(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { int h = At(e.Y); if (e.Button == MouseButtons.Left && h >= 0 && Picked != null) Picked(h); base.OnMouseUp(e); }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Up || k == Keys.Down || k == Keys.Enter || k == Keys.Space || base.IsInputKey(k); }
+    protected override void OnKeyDown(KeyEventArgs e) {
+        if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Up) { int h = hot < 0 ? sel : hot; SetHot(Math.Max(0, Math.Min(items.Count - 1, h + (e.KeyCode == Keys.Down ? 1 : -1)))); e.Handled = true; }
+        else if ((e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && Picked != null) { Picked(hot >= 0 ? hot : sel); e.Handled = true; }
+        base.OnKeyDown(e);
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; UI.Hq(g); g.Clear(UI.Pop); g.ScaleTransform(UI.S, UI.S);
+        float w = Width / UI.S, ht = Height / UI.S, a = UI.Ease(show.V);
+        using (var p = UI.Round(new RectangleF(0.5f, 0.5f, w - 1.5f, ht - 1.5f), 8)) using (var pen = new Pen(UI.Line2)) g.DrawPath(pen, p);
+        for (int i = 0; i < items.Count; i++) {
+            var r = new RectangleF(PadH, PadV + i * IH + (1 - a) * (Up ? 5 : -5), w - 2 * PadH, IH - 2);
+            float hv = UI.Ease(ia[i].V); bool s = i == sel;
+            if (s || hv > 0.01f) using (var p = UI.Round(r, 8)) using (var b = new SolidBrush(s ? Color.FromArgb((int)((36 + 24 * hv) * a), UI.Accent) : Color.FromArgb((int)(20 * hv * a), 255, 255, 255))) g.FillPath(b, p);
+            if (s) using (var p = UI.Round(new RectangleF(r.X + 5, r.Y + 11, 3, r.Height - 22), 1.5f)) using (var b = new SolidBrush(Color.FromArgb((int)(255 * a), UI.Accent))) g.FillPath(b, p);
+            Color fg = s ? Color.White : UI.Mix(UI.Soft, Color.White, hv);
+            UI.Item(g, items[i], Font, Color.FromArgb((int)(255 * a), fg), new RectangleF(r.X + 14, r.Y, r.Width - 46, r.Height), a);
+            if (s) using (var f = UI.Icon(9.5f)) UI.Text(g, "\uE73E", f, Color.FromArgb((int)(255 * a), UI.Accent), new RectangleF(r.Right - 32, r.Y, 24, r.Height), StringAlignment.Center);
+        }
+    }
+}
+
+class DropPopup : ToolStripDropDown {
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
+    public DropPopup(Control content) {
+        AutoSize = false; Padding = Padding.Empty; Margin = Padding.Empty; BackColor = UI.Pop; Renderer = new PopRenderer();
+        var host = new ToolStripControlHost(content) { AutoSize = false, Margin = Padding.Empty, Padding = Padding.Empty, Size = content.Size };
+        Items.Add(host); Size = content.Size;
+    }
+    protected override void OnHandleCreated(EventArgs e) {
+        base.OnHandleCreated(e);
+        // Windows 11: round corners as the main window has, and no system border (the list draws its own)
+        try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); int none = unchecked((int)0xFFFFFFFE); DwmSetWindowAttribute(Handle, 34, ref none, 4); } catch { }
+    }
+}
+class PopRenderer : ToolStripRenderer {
+    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { e.Graphics.Clear(UI.Pop); }
+    protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) { }
+}
+class GlowButton : Smooth {
+    public string Glyph = "\uE768"; public bool Primary = true; public int Glow = 14; public string Sub = "";
+    readonly Anim shine; readonly Timer breath = new Timer { Interval = 40 };
+    protected override bool Fades { get { return true; } }
+    public GlowButton() {
+        Cursor = Cursors.Hand; Font = UI.D(17f); shine = new Anim(this, 700); shine.Set(1);
+        // the main button breathes softly while it waits (not while the window is minimized or the game runs)
+        breath.Tick += (s, e) => { var f = FindForm(); if (Primary && Enabled && f != null && f.Visible && f.WindowState != FormWindowState.Minimized) Invalidate(); };
+    }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); if (Primary && !Anim.Off) breath.Start(); }
+    protected override void Dispose(bool d) { if (d) breath.Dispose(); base.Dispose(d); }
+    protected override void OnMouseEnter(EventArgs e) { if (Primary && Enabled) { shine.Set(0); shine.Go(1); } base.OnMouseEnter(e); }
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; UI.Hq(g); g.Clear(BackColor); g.ScaleTransform(UI.S, UI.S);
+        float hv = UI.Ease(hovA.V);
+        int m = Primary ? Glow : 0;
+        var r = new RectangleF(m + 0.5f, m + 0.5f, LW - 2 * m - 1.5f, LH - 2 * m - 1.5f);
+        if (Primary && Enabled) {
+            float breathe = Anim.Off ? 0f : (float)(0.5 + 0.5 * Math.Sin(Environment.TickCount / 1000.0 * Math.PI * 2 / 2.8));
+            float glow = 12f + 5f * breathe * (1 - hv) + 18f * hv;
+            for (int i = m; i > 0; i -= 2) {
+                using (var p = UI.Round(RectangleF.Inflate(r, i, i), 16 + i)) using (var b = new SolidBrush(Color.FromArgb(Math.Min(255, (int)(glow * (m - i + 2) / m)), UI.Accent))) g.FillPath(b, p);
+            }
+        }
+        using (var p = UI.Round(r, 16)) {
+            if (Primary) {
+                Color a = UI.Accent, b2 = UI.Accent2;
+                if (down) { a = UI.Mix(a, Color.Black, 0.15f); b2 = UI.Mix(b2, Color.Black, 0.15f); } else { a = UI.Mix(a, Color.White, 0.12f * hv); b2 = UI.Mix(b2, Color.White, 0.12f * hv); }
+                if (!Enabled) { a = UI.Line; b2 = UI.Line; }
+                using (var lb = new LinearGradientBrush(r, a, b2, LinearGradientMode.Horizontal)) g.FillPath(lb, p);
+                using (var hl = new LinearGradientBrush(r, Color.FromArgb(60, Color.White), Color.FromArgb(0, Color.White), LinearGradientMode.Vertical)) g.FillPath(hl, p);
+                if (Enabled && shine.V < 1f) {
+                    float bw = 90f, x = r.X - bw + (r.Width + 2 * bw) * UI.Ease(shine.V);
+                    var br = new RectangleF(x, r.Y, bw, r.Height);
+                    var st = g.Save(); g.SetClip(p);
+                    using (var sb = new LinearGradientBrush(new RectangleF(br.X - 1, br.Y, br.Width + 2, br.Height), Color.Transparent, Color.Transparent, 20f)) {
+                        sb.InterpolationColors = new ColorBlend { Colors = new[] { Color.FromArgb(0, Color.White), Color.FromArgb(95, Color.White), Color.FromArgb(0, Color.White) }, Positions = new[] { 0f, 0.5f, 1f } };
+                        g.FillRectangle(sb, br);
+                    }
+                    g.Restore(st);
+                }
+            } else {
+                using (var b = new SolidBrush(down ? UI.Card : UI.Mix(UI.Card2, UI.Accent, 0.1f * hv))) g.FillPath(b, p);
+                using (var pen = new Pen(UI.Mix(UI.Line, UI.Accent, hv), 1.2f)) g.DrawPath(pen, p);
+            }
+        }
+        Color fg = Primary ? Color.FromArgb(20, 10, 18) : UI.Fg;
+        using (var fi = UI.Icon(Primary ? 18f : 13f)) {
+            var tsz = g.MeasureString(Text, Font);
+            float iw = Primary ? 30 : 24, total = iw + tsz.Width;
+            float x = r.X + (r.Width - total) / 2;
+            float cy = Sub.Length > 0 ? r.Y + r.Height * 0.40f : r.Y + r.Height / 2;
+            float nudge = Primary ? 3f * hv : 0f;   // the play glyph steps forward a little on hover
+            UI.Text(g, Glyph, fi, Primary ? fg : UI.Mix(UI.Accent, UI.Mix(UI.Accent, Color.White, 0.35f), hv), new RectangleF(x + nudge, cy - 15, iw, 30));
+            UI.Text(g, Text, Font, fg, new RectangleF(x + iw, cy - 18, tsz.Width + 4, 36));
+            if (Sub.Length > 0) using (var fs = UI.F(8.5f)) UI.Text(g, Sub, fs, Primary ? Color.FromArgb(150, fg) : UI.Muted, new RectangleF(r.X, cy + 11, r.Width, 18), StringAlignment.Center);
+        }
+    }
+}
+class GlyphButton : Smooth {
+    public string Glyph; public bool Danger;
+    protected override bool Fades { get { return true; } }
+    public GlyphButton(string glyph) { Glyph = glyph; Size = new Size(46, 34); BackColor = UI.Bg; }
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; UI.Hq(g); g.Clear(UI.Mix(BackColor, Danger ? Color.FromArgb(196, 43, 28) : UI.Card2, UI.Ease(hovA.V))); g.ScaleTransform(UI.S, UI.S);
+        using (var f = UI.Icon(9f)) UI.Text(g, Glyph, f, UI.Mix(UI.Muted, Color.White, UI.Ease(hovA.V)), new RectangleF(0, 0, LW, LH), StringAlignment.Center);
+    }
+}
+
+class NavItem : Smooth {
+    public string Glyph, Label; public bool Selected; readonly Anim selA;
+    protected override bool Fades { get { return true; } }
+    public NavItem(string glyph, string label) { Glyph = glyph; Label = label; Size = new Size(64, 62); Cursor = Cursors.Hand; BackColor = UI.Side; selA = new Anim(this, 220); }
+    protected override void OnPaint(PaintEventArgs e) {
+        if (selA.To != (Selected ? 1f : 0f)) selA.Go(Selected ? 1f : 0f);
+        var g = e.Graphics; UI.Hq(g); g.Clear(BackColor); g.ScaleTransform(UI.S, UI.S);
+        float hv = UI.Ease(hovA.V), sv = UI.Ease(selA.V);
+        var r = new RectangleF(6, 2, LW - 12, LH - 4);
+        if (hv > 0.01f || sv > 0.01f) using (var p = UI.Round(r, 12)) using (var b = new SolidBrush(UI.Mix(UI.Mix(UI.Side, UI.Card, hv), UI.Card2, sv))) g.FillPath(b, p);
+        if (sv > 0.01f) { float bh = (LH - 32) * sv; using (var p = UI.Round(new RectangleF(0, LH / 2 - bh / 2, 4, bh), 2)) using (var b = new SolidBrush(UI.Accent)) g.FillPath(b, p); }
+        Color c = UI.Mix(UI.Mix(UI.Muted, UI.Fg, hv), UI.Accent, sv);
+        using (var f = UI.Icon(15f)) UI.Text(g, Glyph, f, c, new RectangleF(0, 8 - 2 * hv * (1 - sv), LW, 28), StringAlignment.Center);
+        using (var f = UI.F(7.5f)) UI.Text(g, Label, f, UI.Mix(UI.Mix(UI.Muted, UI.Fg, hv), UI.Fg, sv), new RectangleF(0, 38, LW, 16), StringAlignment.Center);
+    }
+}
+class Sidebar : Smooth {
+    public Sidebar() { BackColor = UI.Side; }
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; UI.Hq(g); g.Clear(BackColor); g.ScaleTransform(UI.S, UI.S);
+        var r = new RectangleF(14, 16, 48, 48);
+        using (var p = UI.Round(r, 14)) using (var b = new LinearGradientBrush(r, UI.Accent, UI.Accent2, 45f)) g.FillPath(b, p);
+        using (var f = UI.D(15f, FontStyle.Bold)) UI.Text(g, "K", f, Color.White, r, StringAlignment.Center);
+        using (var pen = new Pen(UI.Line)) g.DrawLine(pen, LW - 1, 0, LW - 1, LH);
+    }
+}
+
+class Card : Smooth {
+    public string Title = "", Desc = ""; public int Pad = 18, TextRight;
+    public Card() { BackColor = UI.Bg; }
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; UI.Hq(g); g.Clear(BackColor); g.ScaleTransform(UI.S, UI.S);
+        var r = new RectangleF(0.5f, 0.5f, LW - 1.5f, LH - 1.5f);
+        using (var p = UI.Round(r, 14)) { using (var b = new SolidBrush(UI.Card)) g.FillPath(b, p); using (var pen = new Pen(UI.Line)) g.DrawPath(pen, p); }
+        if (Title.Length > 0) using (var f = UI.F(10.5f, FontStyle.Bold)) UI.Text(g, Title, f, UI.Fg, new RectangleF(Pad, 14, LW - 2 * Pad - TextRight, 24), StringAlignment.Near, StringAlignment.Near);
+        if (Desc.Length > 0) using (var f = UI.F(9f)) UI.Text(g, Desc, f, UI.Muted, new RectangleF(Pad, 40, LW - 2 * Pad - TextRight, LH - 48), StringAlignment.Near, StringAlignment.Near);
+    }
+}
+
+class Segmented : Smooth {
+    public string[] Options; int sel; int hot = -1; float from, to; readonly Anim slide; readonly Anim[] ha;
+    public event EventHandler SelectedIndexChanged;
+    public Segmented(string[] o) { Options = o; Cursor = Cursors.Hand; Font = UI.F(9.5f, FontStyle.Bold); slide = new Anim(this, 260); slide.Set(1); ha = new Anim[o.Length]; for (int i = 0; i < o.Length; i++) ha[i] = new Anim(this, 130); }
+    public int SelectedIndex { get { return sel; } set { if (value == sel) return; if (IsHandleCreated && Visible) { from = Pos; to = value; slide.Set(0); slide.Go(1); } else { from = to = value; slide.Set(1); } sel = value; Invalidate(); if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty); } }
+    float Pos { get { return from + (to - from) * UI.Ease(slide.V); } }
+    float W { get { return (LW - 8f) / Options.Length; } }
+    int At(int x) { int h = (int)Math.Floor((x / UI.S - 4) / W); return h >= 0 && h < Options.Length ? h : -1; }
+    void SetHot(int h) { if (h == hot) return; if (hot >= 0) ha[hot].Go(0); hot = h; if (h >= 0) ha[h].Go(1); }
+    protected override void OnMouseMove(MouseEventArgs e) { SetHot(At(e.X)); base.OnMouseMove(e); }
+    protected override void OnMouseLeave(EventArgs e) { SetHot(-1); base.OnMouseLeave(e); }
+    protected override void OnMouseClick(MouseEventArgs e) { int h = At(e.X); if (h >= 0) SelectedIndex = h; base.OnMouseClick(e); }
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; UI.Hq(g); g.Clear(BackColor); g.ScaleTransform(UI.S, UI.S);
+        var r = new RectangleF(0.5f, 0.5f, LW - 1.5f, LH - 1.5f);
+        using (var p = UI.Round(r, LH / 2f)) { using (var b = new SolidBrush(UI.Card)) g.FillPath(b, p); using (var pen = new Pen(UI.Line)) g.DrawPath(pen, p); }
+        for (int i = 0; i < Options.Length; i++) {
+            float hv = UI.Ease(ha[i].V); if (hv <= 0.01f) continue;
+            var cr = new RectangleF(4 + i * W, 4, W, LH - 8);
+            using (var p = UI.Round(cr, cr.Height / 2)) using (var b = new SolidBrush(Color.FromArgb((int)(255 * hv), UI.Card2))) g.FillPath(b, p);
+        }
+        float pos = Pos;
+        var pr = new RectangleF(4 + pos * W, 4, W, LH - 8);
+        for (int k = 3; k >= 1; k--) using (var p = UI.Round(RectangleF.Inflate(pr, k * 1.5f, k * 1.5f), pr.Height / 2 + k * 1.5f)) using (var b = new SolidBrush(Color.FromArgb(9 * (4 - k), UI.Accent))) g.FillPath(b, p);
+        using (var p = UI.Round(pr, pr.Height / 2)) using (var b = new LinearGradientBrush(pr, UI.Accent, UI.Mix(UI.Accent, UI.Accent2, 0.6f), LinearGradientMode.Horizontal)) g.FillPath(b, p);
+        for (int i = 0; i < Options.Length; i++) {
+            var cr = new RectangleF(4 + i * W, 4, W, LH - 8);
+            float on = Math.Max(0f, 1f - Math.Abs(pos - i));
+            UI.Text(g, Options[i], Font, UI.Mix(UI.Mix(UI.Muted, UI.Fg, UI.Ease(ha[i].V)), Color.FromArgb(20, 10, 18), on), cr, StringAlignment.Center);
+        }
+    }
+}
+class SessionStats {
+    public bool Ok, Crash; public DateTime When, Start, End; public double Minutes, AvgFps, LowFps; public int Hitches; public double Worst; public List<double> Fps = new List<double>();
+    public string Ver = "", Mode = "", Key = "", Src = "";
+    static readonly CultureInfo IC = CultureInfo.InvariantCulture;
+    public static SessionStats Read(string log, string ver = "", bool darner = false, string tag = "") {
+        var s = new SessionStats(); s.Ver = ver;
+        try {
+            if (!File.Exists(log)) return s;
+            s.When = File.GetLastWriteTime(log);
+            var esc = new Regex("\x1b\\[[0-9;]*m");
+            var rf = new Regex(@"^(\S+)Z\s.*host: ([\d.]+) fps, [\d.]+ ms/frame \([\d.]+ (?:ms )?preparing.*?(\d+) draws/frame");
+            var rl = new Regex(@"times between presents over \d+ frames: .*longest ([\d.]+)");
+            int minDraws = darner ? 300 : 600;   // the menus and loading screens draw a few hundred at most (rooms of a house ~1000); Darner leaves the RT passes out, so its world draws fewer
+            DateTime first = DateTime.MinValue, last = DateTime.MinValue; double pendingLongest = 0; string firstStamp = "", opts = "";
+            bool empty = false, karaDir = false;
+            using (var fs = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var sr = new StreamReader(fs, Encoding.UTF8, true, 1 << 16)) {
+                string raw;
+                while ((raw = sr.ReadLine()) != null) {
+                    if (raw.IndexOf(" fps, ", StringComparison.Ordinal) >= 0) {
+                        var m = rf.Match(raw.IndexOf('\x1b') >= 0 ? esc.Replace(raw, "") : raw);
+                        if (m.Success && int.Parse(m.Groups[3].Value) > minDraws) {
+                            s.Fps.Add(double.Parse(m.Groups[2].Value, IC));
+                            DateTime t; if (DateTime.TryParse(m.Groups[1].Value, IC, DateTimeStyles.AssumeUniversal, out t)) { if (first == DateTime.MinValue) { first = t; firstStamp = m.Groups[1].Value; } last = t; }
+                            if (pendingLongest > 500) s.Hitches++;
+                            if (pendingLongest > s.Worst) s.Worst = pendingLongest;
+                        }
+                        continue;
+                    }
+                    if (raw.IndexOf("times between presents", StringComparison.Ordinal) >= 0) { var ml = rl.Match(raw.IndexOf('\x1b') >= 0 ? esc.Replace(raw, "") : raw); if (ml.Success) pendingLongest = double.Parse(ml.Groups[1].Value, IC); continue; }
+                    if (opts.Length == 0) { int oi = raw.IndexOf("options set: ", StringComparison.Ordinal); if (oi >= 0) opts = esc.Replace(raw.Substring(oi + 13), ""); }
+                    if (!karaDir && raw.IndexOf("shader replacements: folder read", StringComparison.Ordinal) >= 0 && raw.IndexOf("shader-replace-kara ", StringComparison.Ordinal) >= 0) karaDir = true;
+                    if (!empty && raw.IndexOf("LARP_RT_EMPTY_FOR", StringComparison.Ordinal) >= 0) empty = true;
+                    if (!s.Crash && raw.IndexOf("GPU device removed", StringComparison.Ordinal) >= 0) s.Crash = true;
+                }
+            }
+            if (s.Fps.Count >= 3) {
+                s.Ok = true; double sum = 0; foreach (var v in s.Fps) sum += v; s.AvgFps = sum / s.Fps.Count;
+                var sorted = new List<double>(s.Fps); sorted.Sort(); s.LowFps = sorted[Math.Max(0, sorted.Count / 20)];
+                s.Minutes = (last - first).TotalMinutes; s.Start = first; s.End = last; s.Key = ver + "|" + firstStamp;
+            }
+            if (darner) { s.Mode = tag; return s; }
+            // light mode: the launcher's note beside the log (play.kara.txt), else guessed from the log
+            int light = -1, cap = 0; bool rr = false;
+            string side = Path.Combine(Path.GetDirectoryName(log), Path.GetFileNameWithoutExtension(log) + ".kara.txt");
+            if (File.Exists(side)) {
+                string st = File.ReadAllText(side);
+                var a = Regex.Match(st, @"light=(\d)"); if (a.Success) light = int.Parse(a.Groups[1].Value);
+                var c = Regex.Match(st, @"cap=(\d+)"); if (c.Success) cap = int.Parse(c.Groups[1].Value); rr = st.IndexOf("rr=1", StringComparison.Ordinal) >= 0;
+            }
+            if (light < 0) { if (empty) light = 1; else if (karaDir && VerAtLeast(ver, 1, 2, 1)) light = 0; }
+            s.Mode = MakeMode(opts, light, cap, rr);
+        } catch { }
+        return s;
+    }    static bool VerAtLeast(string v, int a, int b, int c) {
+        var m = Regex.Match(v ?? "", @"(\d+)\.(\d+)\.(\d+)"); if (!m.Success) return false;
+        long k = long.Parse(m.Groups[1].Value) * 1000000 + long.Parse(m.Groups[2].Value) * 1000 + long.Parse(m.Groups[3].Value);
+        return k >= a * 1000000L + b * 1000L + c;
+    }
+    static string Opt(string o, string k) { var m = Regex.Match(o, @"(?:^|[ ,;:])" + Regex.Escape(k) + @"=([^,;(]+)"); return m.Success ? m.Groups[1].Value.Trim() : ""; }
+    static string MakeMode(string o, int light, int cap, bool rr = false) {
+        var parts = new List<string>();
+        string res = Opt(o, "resolution");
+        if (res == "2560x1440") parts.Add("1440p"); else if (res == "3840x2160") parts.Add("4K"); else if (res == "1920x1080") parts.Add("1080p"); else if (res.Length > 0) parts.Add(res);
+        string up = Opt(o, "upscaler"), um = Opt(o, "upscaler_mode");
+        if (up == "off") parts.Add("без DLSS");
+        else if (up.Length > 0 || um.Length > 0) {
+            string n = rr ? "DLSS-RR" : up.Length > 0 && up != "dlss" ? up.ToUpperInvariant() : "DLSS";
+            string md = um == "quality" ? " Качество" : um == "balanced" ? " Баланс" : um == "performance" ? " Произв." : um == "ultra performance" ? " Ультра" : "";
+            parts.Add(n + md);
+        }
+        string fg = Opt(o, "frame_generation");
+        if (fg.Length > 0 && fg != "off") parts.Add("×" + fg.TrimEnd('x'));
+        int rate = cap; if (rate == 0) int.TryParse(Opt(o, "frame_rate"), out rate);
+        if (rate == 30) parts.Add("30 к/с");
+        string[] li = { "RT: полный свет", "RT: свет неба", "RT: выкл", "RT: DRED" };
+        if (light >= 0 && light < li.Length) parts.Add(li[light]);
+        return string.Join(" · ", parts);
+    }
+    static List<double> Down(List<double> v, int n) {
+        if (v.Count <= n) return v;
+        var r = new List<double>(n);
+        for (int i = 0; i < n; i++) { int a = (int)((long)i * v.Count / n), b = (int)((long)(i + 1) * v.Count / n); double sum = 0; for (int k = a; k < b; k++) sum += v[k]; r.Add(sum / Math.Max(1, b - a)); }
+        return r;
+    }
+    public string ToLine() {
+        var f = new StringBuilder(); foreach (var v in Down(Fps, 400)) { if (f.Length > 0) f.Append(','); f.Append(v.ToString("0.#", IC)); }
+        return string.Join("\t", new[] { "R", Key, Src, Ver, Start.ToString("s", IC), End.ToString("s", IC), Minutes.ToString("0.##", IC), AvgFps.ToString("0.##", IC), LowFps.ToString("0.##", IC),
+            Hitches.ToString(IC), Worst.ToString("0.#", IC), Crash ? "1" : "0", Mode.Replace('\t', ' '), f.ToString() });
+    }
+    public static SessionStats FromLine(string l) {
+        try {
+            var p = l.Split('\t'); if (p.Length < 14 || p[0] != "R") return null;
+            var s = new SessionStats { Ok = true, Key = p[1], Src = p[2], Ver = p[3] };
+            s.Start = DateTime.Parse(p[4], IC); s.End = DateTime.Parse(p[5], IC); s.When = s.End;
+            s.Minutes = double.Parse(p[6], IC); s.AvgFps = double.Parse(p[7], IC); s.LowFps = double.Parse(p[8], IC);
+            s.Hitches = int.Parse(p[9], IC); s.Worst = double.Parse(p[10], IC); s.Crash = p[11] == "1"; s.Mode = p[12];
+            foreach (var x in p[13].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) s.Fps.Add(double.Parse(x, IC));
+            return s;
+        } catch { return null; }
+    }
+}
+class LogSource { public string Dir, Pattern, Ver, Tag = ""; public bool Darner; }
+
+// every session of every port, kept in <game>\kara-sessions.txt: logs are read once (by size + time) and stay in the history after the logs rotate away.
+// Lines: R = a session, X = a log already read with no session in it, B = minutes added by hand (old ports whose logs are gone).
+static class SessionHistory {
+    public static double ExtraMinutes; public static string ExtraLabel = ""; public static bool ImportVil = true;
+    public static List<SessionStats> Scan(string file, List<LogSource> srcs) {
+        var list = new List<SessionStats>(); var seen = new Dictionary<string, bool>(); var skip = new List<string>(); var cur = new Dictionary<string, bool>(); var keep = new List<string>();
+        ExtraMinutes = 0; ExtraLabel = ""; bool fresh = true;
+        const string Head = "#kara-sessions v2";   // v2: rooms (600+ draws) count as in the world; a file of another version is read again from the logs
+        try {
+            var all = File.Exists(file) ? File.ReadAllLines(file, Encoding.UTF8) : new string[0];
+            fresh = all.Length == 0 || all[0] != Head;
+            foreach (var line in all) {
+                if (fresh && !line.StartsWith("B\t")) continue;
+                if (line.StartsWith("X\t")) { string x = line.Substring(2); seen[x] = true; skip.Add(x); continue; }
+                if (line.StartsWith("B\t")) {
+                    keep.Add(line); var p = line.Split('\t'); double m;
+                    if (p.Length > 1 && double.TryParse(p[1], NumberStyles.Float, CultureInfo.InvariantCulture, out m)) { ExtraMinutes += m; if (p.Length > 2 && p[2].Length > 0) ExtraLabel = p[2]; }
+                    continue;
+                }
+                var s = SessionStats.FromLine(line); if (s != null) { list.Add(s); seen[s.Src] = true; }
+            }
+        } catch { }
+        bool changed = fresh;
+        foreach (var src in srcs) {
+            try {
+                if (!Directory.Exists(src.Dir)) continue;
+                foreach (var fi in new DirectoryInfo(src.Dir).GetFiles(src.Pattern)) {
+                    string sig = fi.Length + "|" + fi.LastWriteTimeUtc.Ticks; cur[sig] = true;
+                    if (seen.ContainsKey(sig)) continue;
+                    seen[sig] = true; changed = true;
+                    var s = SessionStats.Read(fi.FullName, src.Ver, src.Darner, src.Tag);
+                    if (!s.Ok || s.Minutes < 1 || s.Key.Length == 0) { skip.Add(sig); continue; }
+                    s.Src = sig; Upsert(list, s);
+                }
+            } catch { }
+        }
+        // VILauncher's own play counters: it launched VIctory and the Darner zips before this launcher (its sessions carry a length, no FPS line)
+        try {
+            string vj = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"VILauncher\settings.json");
+            if (ImportVil && File.Exists(vj)) {
+                var fi = new FileInfo(vj); string sig = "vil|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks; cur[sig] = true;
+                if (!seen.ContainsKey(sig)) { seen[sig] = true; changed = true; skip.Add(sig); foreach (var s in ReadVil(vj)) { s.Src = sig; Upsert(list, s); } }
+            }
+        } catch { }
+        list.Sort((a, b) => b.Start.CompareTo(a.Start));
+        if (changed) try {
+            var sb = new StringBuilder(); sb.AppendLine(Head); foreach (var s in list) sb.AppendLine(s.ToLine());
+            foreach (var x in keep) sb.AppendLine(x);
+            foreach (var x in skip) if (cur.ContainsKey(x)) sb.AppendLine("X\t" + x);
+            File.WriteAllText(file, sb.ToString(), new UTF8Encoding(false));
+        } catch { }
+        return list;
+    }
+    static void Upsert(List<SessionStats> list, SessionStats s) { int at = list.FindIndex(x => x.Key == s.Key); if (at < 0) list.Add(s); else if (s.Minutes >= list[at].Minutes) list[at] = s; }
+    static double Num(Dictionary<string, object> d, string k) { object v; if (!d.TryGetValue(k, out v) || v == null) return 0; try { return Convert.ToDouble(v, CultureInfo.InvariantCulture); } catch { return 0; } }
+    static List<SessionStats> ReadVil(string path) {
+        var r = new List<SessionStats>();
+        var js = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        var root = js.DeserializeObject(File.ReadAllText(path, Encoding.UTF8)) as Dictionary<string, object>;
+        object psO; if (root == null || !root.TryGetValue("play_stats", out psO)) return r;
+        var ps = psO as Dictionary<string, object>; if (ps == null) return r;
+        foreach (var kv in ps) {
+            var proj = kv.Value as Dictionary<string, object>; if (proj == null) continue;
+            object ssO; if (!proj.TryGetValue("sessions", out ssO)) continue;
+            var arr = ssO as object[]; if (arr == null) continue;
+            bool vic = kv.Key.IndexOf("victory", StringComparison.OrdinalIgnoreCase) >= 0;
+            foreach (var o in arr) {
+                var d = o as Dictionary<string, object>; if (d == null) continue;
+                double len = Num(d, "len"), at = Num(d, "at"); if (len < 60 || at <= 0) continue;
+                var s = new SessionStats { Ok = true, Ver = vic ? "VIctory" : "Darner", Mode = "через VILauncher" };
+                s.Start = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(at).ToLocalTime(); s.End = s.Start.AddSeconds(len); s.When = s.End;
+                s.Minutes = len / 60; s.Key = "VIL|" + ((long)at).ToString(CultureInfo.InvariantCulture);
+                object fo; var f = d.TryGetValue("fps", out fo) ? fo as Dictionary<string, object> : null;
+                if (f != null) { s.AvgFps = Num(f, "avg"); double p5 = Num(f, "p5"); if (p5 > 0) s.LowFps = p5; }
+                object ex; if (d.TryGetValue("exit", out ex) && ex is string && (string)ex == "crash") s.Crash = true;
+                r.Add(s);
+            }
+        }
+        return r;
+    }
+}
+class SessionCard : Smooth {
+    public List<SessionStats> List = new List<SessionStats>(); public int Index; public bool Wide;
+    public event Action<int> Nav; public event EventHandler TitleClick;
+    static readonly CultureInfo RU = new CultureInfo("ru-RU");
+    int hot; float titleW = 140;
+    public SessionCard() { BackColor = UI.Bg; SetStyle(ControlStyles.StandardDoubleClick, false); }
+    SessionStats S { get { return Index >= 0 && Index < List.Count ? List[Index] : new SessionStats(); } }
+    RectangleF Prev { get { return new RectangleF(LW - 74, 10, 28, 28); } }
+    RectangleF Next { get { return new RectangleF(LW - 44, 10, 28, 28); } }
+    bool CanPrev { get { return Index < List.Count - 1; } }
+    bool CanNext { get { return Index > 0; } }
+    int Hit(Point pt) {
+        var q = new PointF(pt.X / UI.S, pt.Y / UI.S);
+        if (List.Count > 1 && Prev.Contains(q)) return 1;
+        if (List.Count > 1 && Next.Contains(q)) return 2;
+        if (TitleClick != null && new RectangleF(12, 8, titleW + 12, 32).Contains(q)) return 3;
+        return 0;
+    }
+    protected override void OnMouseMove(MouseEventArgs e) { int h = Hit(e.Location); if (h != hot) { hot = h; Cursor = h != 0 ? Cursors.Hand : Cursors.Default; Invalidate(); } base.OnMouseMove(e); }
+    protected override void OnMouseLeave(EventArgs e) { hot = 0; Cursor = Cursors.Default; base.OnMouseLeave(e); }
+    protected override void OnMouseClick(MouseEventArgs e) {
+        base.OnMouseClick(e); int h = Hit(e.Location);
+        if (h == 1 && CanPrev && Nav != null) Nav(1); else if (h == 2 && CanNext && Nav != null) Nav(-1); else if (h == 3 && TitleClick != null) TitleClick(this, EventArgs.Empty);
+    }
+    static string Span(SessionStats s) {
+        string a = s.Start.ToString("d MMM, HH:mm", RU);
+        return a + "–" + (s.End.Date == s.Start.Date ? s.End.ToString("HH:mm", RU) : s.End.ToString("d MMM, HH:mm", RU));
+    }
+    static void Arrow(Graphics g, RectangleF r, string glyph, bool on, bool hot) {
+        if (on && hot) using (var p = UI.Round(r, 8)) using (var b = new SolidBrush(UI.Card2)) g.FillPath(b, p);
+        using (var f = UI.Icon(8.5f)) UI.Text(g, glyph, f, !on ? Color.FromArgb(60, UI.Muted) : hot ? UI.Accent : UI.Fg, r, StringAlignment.Center);
+    }    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; UI.Hq(g); g.Clear(BackColor); g.ScaleTransform(UI.S, UI.S);
+        var r = new RectangleF(0.5f, 0.5f, LW - 1.5f, LH - 1.5f);
+        using (var p = UI.Round(r, 16)) { using (var b = new SolidBrush(UI.Card)) g.FillPath(b, p); using (var pen = new Pen(UI.Line)) g.DrawPath(pen, p); }
+        var S = this.S; int n = List.Count;
+        string title = n == 0 || Index == 0 ? "Последняя сессия" : "Сессия " + (n - Index) + " из " + n;
+        using (var f = UI.F(10.5f, FontStyle.Bold)) { titleW = g.MeasureString(title, f).Width; UI.Text(g, title, f, hot == 3 ? UI.Accent : UI.Fg, new RectangleF(18, 14, titleW + 8, 24), StringAlignment.Near, StringAlignment.Near); }
+        float right = LW - 18;
+        if (n > 1) { Arrow(g, Prev, "\uE76B", CanPrev, hot == 1); Arrow(g, Next, "\uE76C", CanNext, hot == 2); right = Prev.X - 6; }
+        if (!S.Ok) { using (var f = UI.F(9.5f)) UI.Text(g, "Пока нет данных — сыграй, и здесь появится статистика FPS.", f, UI.Muted, new RectangleF(18, 48, LW - 36, 60), StringAlignment.Near, StringAlignment.Near); return; }
+        string when = Span(S) + (S.Ver.Length > 0 ? "  ·  " + S.Ver : "");
+        float ww;
+        using (var f = UI.F(8.5f)) { ww = g.MeasureString(when, f).Width + 4; UI.Text(g, when, f, UI.Muted, new RectangleF(right - ww, 16, ww, 20), StringAlignment.Far, StringAlignment.Near); }
+        float mx = 18 + titleW + 16, mw = right - ww - 16 - mx; bool pill = false;
+        if (S.Crash) {
+            using (var f = UI.F(8f, FontStyle.Bold)) {
+                float pw = g.MeasureString("вылет", f).Width + 14; var pr = new RectangleF(mx, 15, pw, 20);
+                if (mw > pw) { using (var p = UI.Round(pr, 10)) using (var b = new SolidBrush(Color.FromArgb(70, 230, 70, 70))) g.FillPath(b, p); UI.Text(g, "вылет", f, Color.FromArgb(255, 140, 140), pr, StringAlignment.Center); mx += pw + 10; mw -= pw + 10; pill = true; }
+            }
+        }
+        if (Wide && S.Mode.Length > 0 && mw > 40) using (var f = UI.F(8.5f)) UI.Text(g, S.Mode, f, UI.Muted, new RectangleF(mx, 16, mw, 20), StringAlignment.Near, StringAlignment.Near);
+        int cols = Wide ? 5 : 4;
+        string wst = S.Worst >= 1000 ? (S.Worst / 1000).ToString("0.0", RU) + " с" : S.Worst.ToString("0") + " мс";
+        bool pace = S.Worst > 0 || S.Hitches > 0; string[] vals = { S.AvgFps > 0 ? S.AvgFps.ToString("0") : "—", S.LowFps > 0 ? S.LowFps.ToString("0") : "—", S.Minutes.ToString("0") + " мин", pace ? S.Hitches.ToString() : "—", pace ? wst : "—" };
+        string[] labs = { "средний FPS", "худшие 5%", "в мире", "рывков > 0,5 с", "самый долгий кадр" };
+        float cw = (LW - 36) / (float)cols;
+        for (int i = 0; i < cols; i++) {
+            using (var f = UI.D(i < 2 ? 22f : 15f)) UI.Text(g, vals[i], f, i == 0 ? UI.Accent : UI.Fg, new RectangleF(18 + i * cw, 38, cw, 38), StringAlignment.Near, StringAlignment.Far);
+            using (var f = UI.F(8f)) {
+                UI.Text(g, labs[i], f, UI.Muted, new RectangleF(18 + i * cw, 78, cw, 18), StringAlignment.Near, StringAlignment.Near);
+                if (i == 2 && S.Crash && !pill) { float lw = g.MeasureString(labs[i], f).Width; UI.Text(g, "·  вылет", f, Color.FromArgb(255, 120, 120), new RectangleF(18 + i * cw + lw, 78, cw - lw, 18), StringAlignment.Near, StringAlignment.Near); }
+            }
+        }
+        var ch = new RectangleF(18, 104, LW - 36, LH - 118);
+        if (S.Fps.Count <= 1) { using (var f = UI.F(8.5f)) UI.Text(g, "Графика FPS у этой сессии нет: VILauncher записывал только длительность.", f, UI.Muted, ch, StringAlignment.Center); }
+        else {
+            double max = 0; foreach (var v in S.Fps) max = Math.Max(max, v); max = Math.Max(30, Math.Ceiling(max / 10) * 10);
+            var pts = new List<PointF>();
+            for (int i = 0; i < S.Fps.Count; i++) pts.Add(new PointF(ch.X + ch.Width * i / (S.Fps.Count - 1), (float)(ch.Bottom - ch.Height * Math.Min(1, S.Fps[i] / max))));
+            float y30 = (float)(ch.Bottom - ch.Height * 30 / max);
+            using (var pen = new Pen(Color.FromArgb(60, UI.Muted)) { DashStyle = DashStyle.Dot }) g.DrawLine(pen, ch.X, y30, ch.Right, y30);
+            using (var f = UI.F(7f)) UI.Text(g, "30", f, UI.Muted, new RectangleF(ch.Right - 22, y30 - 14, 22, 12), StringAlignment.Far);
+            var area = new List<PointF>(pts); area.Add(new PointF(ch.Right, ch.Bottom)); area.Add(new PointF(ch.X, ch.Bottom));
+            using (var b = new LinearGradientBrush(ch, Color.FromArgb(90, UI.Accent), Color.FromArgb(0, UI.Accent), LinearGradientMode.Vertical)) g.FillPolygon(b, area.ToArray());
+            using (var pen = new Pen(UI.Accent, 1.8f) { LineJoin = LineJoin.Round }) g.DrawLines(pen, pts.ToArray());
+        }
+    }
+}
+class SessionList : Smooth {
+    public List<SessionStats> List = new List<SessionStats>(); public int Index; public event Action<int> Picked;
+    int top, hot = -1; const float RH = 34, HH = 40;
+    static readonly CultureInfo RU = new CultureInfo("ru-RU");
+    static readonly string[] H = { "КОГДА", "ВЕРСИЯ", "В МИРЕ", "СРЕДНИЙ FPS", "ХУДШИЕ 5%", "РЫВКИ", "НАСТРОЙКИ" };
+    static readonly float[] X = { 22, 150, 228, 318, 450, 550, 630 };
+    public SessionList() { BackColor = UI.Bg; SetStyle(ControlStyles.Selectable, true); SetStyle(ControlStyles.StandardDoubleClick, false); }
+    int Rows { get { return Math.Max(1, (int)((LH - HH - 8) / RH)); } }
+    void Clamp() { top = Math.Max(0, Math.Min(top, List.Count - Rows)); }
+    public void EnsureVisible(int i) { if (i < top) top = i; else if (i >= top + Rows) top = i - Rows + 1; Clamp(); }
+    int RowAt(Point pt) { float y = pt.Y / UI.S - HH; if (y < 0) return -1; int k = (int)(y / RH); int i = top + k; return k < Rows && i < List.Count ? i : -1; }
+    protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); var f = FindForm(); if (f != null && f.ContainsFocus) Focus(); }
+    protected override void OnMouseMove(MouseEventArgs e) { int h = RowAt(e.Location); if (h != hot) { hot = h; Cursor = h >= 0 ? Cursors.Hand : Cursors.Default; Invalidate(); } base.OnMouseMove(e); }
+    protected override void OnMouseLeave(EventArgs e) { hot = -1; base.OnMouseLeave(e); }
+    protected override void OnMouseWheel(MouseEventArgs e) { top -= Math.Sign(e.Delta) * 3; Clamp(); hot = RowAt(PointToClient(MousePosition)); Invalidate(); base.OnMouseWheel(e); }
+    protected override void OnMouseClick(MouseEventArgs e) { base.OnMouseClick(e); Focus(); int h = RowAt(e.Location); if (h >= 0 && Picked != null) Picked(h); }
+    protected override bool IsInputKey(Keys k) { return k == Keys.Up || k == Keys.Down || base.IsInputKey(k); }
+    protected override void OnKeyDown(KeyEventArgs e) {
+        if (e.KeyCode == Keys.Down && Index < List.Count - 1 && Picked != null) Picked(Index + 1);
+        else if (e.KeyCode == Keys.Up && Index > 0 && Picked != null) Picked(Index - 1);
+        base.OnKeyDown(e);
+    }
+    RectangleF Cell(int c, float y) { return new RectangleF(X[c], y, (c + 1 < X.Length ? X[c + 1] : LW - 22) - X[c] - 8, RH); }
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; UI.Hq(g); g.Clear(BackColor); g.ScaleTransform(UI.S, UI.S);
+        var r = new RectangleF(0.5f, 0.5f, LW - 1.5f, LH - 1.5f);
+        using (var p = UI.Round(r, 14)) { using (var b = new SolidBrush(UI.Card)) g.FillPath(b, p); using (var pen = new Pen(UI.Line)) g.DrawPath(pen, p); }
+        using (var f = UI.F(7.5f, FontStyle.Bold)) for (int c = 0; c < H.Length; c++) UI.Text(g, H[c], f, UI.Muted, new RectangleF(X[c], 10, Cell(c, 0).Width, 22));
+        using (var pen = new Pen(UI.Line)) g.DrawLine(pen, 14, HH - 4, LW - 14, HH - 4);
+        if (List.Count == 0) { using (var f = UI.F(9.5f)) UI.Text(g, "Пока пусто — история появится после первой сессии.", f, UI.Muted, new RectangleF(22, HH + 8, LW - 44, 30)); return; }
+        Clamp(); int rows = Rows;
+        using (var f = UI.F(9.5f)) using (var fb = UI.D(11f)) using (var fp = UI.F(7.5f, FontStyle.Bold))
+        for (int k = 0; k < rows && top + k < List.Count; k++) {
+            int i = top + k; var s = List[i]; float y = HH + k * RH;
+            var rr = new RectangleF(8, y + 2, LW - 30, RH - 4);
+            if (i == Index || i == hot) using (var p = UI.Round(rr, 8)) using (var b = new SolidBrush(i == Index ? UI.Card2 : Color.FromArgb(28, 28, 38))) g.FillPath(b, p);
+            if (i == Index) using (var p = UI.Round(new RectangleF(9, y + 10, 3, RH - 20), 1.5f)) using (var b = new SolidBrush(UI.Accent)) g.FillPath(b, p);
+            UI.Text(g, s.Start.ToString("d MMM, HH:mm", RU), f, UI.Fg, Cell(0, y));
+            UI.Text(g, s.Ver, f, UI.Muted, Cell(1, y));
+            UI.Text(g, s.Minutes.ToString("0") + " мин", f, UI.Fg, Cell(2, y));
+            if (s.AvgFps <= 0) UI.Text(g, "—", f, UI.Muted, new RectangleF(X[3], y, 34, RH)); else { UI.Text(g, s.AvgFps.ToString("0"), fb, UI.Accent, new RectangleF(X[3], y, 34, RH));
+            var tr = new RectangleF(X[3] + 36, y + RH / 2 - 2, 64, 4);
+            using (var p = UI.Round(tr, 2)) using (var b = new SolidBrush(UI.Line)) g.FillPath(b, p);
+            float fw = (float)(64 * Math.Max(0.06, Math.Min(1, s.AvgFps / 60)));
+            using (var p = UI.Round(new RectangleF(tr.X, tr.Y, fw, 4), 2)) using (var b = new LinearGradientBrush(new RectangleF(tr.X - 1, tr.Y, 66, 4), UI.Accent, UI.Accent2, LinearGradientMode.Horizontal)) g.FillPath(b, p); }
+            UI.Text(g, s.LowFps > 0 ? s.LowFps.ToString("0") : "—", f, s.LowFps > 0 ? UI.Fg : UI.Muted, Cell(4, y));
+            bool pc = s.Worst > 0 || s.Hitches > 0; UI.Text(g, pc ? s.Hitches.ToString() : "—", f, !pc ? UI.Muted : s.Hitches >= 20 ? UI.Accent2 : UI.Fg, Cell(5, y));
+            var mc = Cell(6, y);
+            if (s.Crash) {
+                float pw = g.MeasureString("вылет", fp).Width + 12; var pr = new RectangleF(mc.X, y + RH / 2 - 9, pw, 18);
+                using (var p = UI.Round(pr, 9)) using (var b = new SolidBrush(Color.FromArgb(70, 230, 70, 70))) g.FillPath(b, p);
+                UI.Text(g, "вылет", fp, Color.FromArgb(255, 140, 140), pr, StringAlignment.Center);
+                mc = new RectangleF(mc.X + pw + 8, mc.Y, mc.Width - pw - 8, mc.Height);
+            }
+            UI.Text(g, s.Mode.Length > 0 ? s.Mode : "—", f, UI.Muted, mc);
+        }
+        if (List.Count > rows) {
+            float ty0 = HH, th0 = LH - HH - 10; float th = Math.Max(24, th0 * rows / List.Count); float ty = ty0 + (th0 - th) * top / Math.Max(1, List.Count - rows);
+            using (var p = UI.Round(new RectangleF(LW - 12, ty, 4, th), 2)) using (var b = new SolidBrush(UI.Line)) g.FillPath(b, p);
+        }
+    }
+}
+class TotalBadge : Smooth {
+    public string Value = "", Sub = ""; public bool Big;
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; UI.Hq(g); g.Clear(BackColor); g.ScaleTransform(UI.S, UI.S);
+        if (Big) {
+            using (var f = UI.D(20f)) UI.Text(g, Value, f, UI.Accent, new RectangleF(0, 0, LW, 36), StringAlignment.Far);
+            using (var f = UI.F(9f)) UI.Text(g, Sub, f, UI.Muted, new RectangleF(0, 40, LW, 22), StringAlignment.Far);
+        } else {
+            float vw; using (var f = UI.F(10.5f, FontStyle.Bold)) { vw = g.MeasureString(Value, f).Width + 4; UI.Text(g, Value, f, hover ? UI.Accent : UI.Fg, new RectangleF(LW - vw, 0, vw, LH), StringAlignment.Far); }
+            using (var f = UI.F(8f, FontStyle.Bold)) UI.Text(g, Sub, f, UI.Muted, new RectangleF(0, 0, LW - vw - 8, LH), StringAlignment.Far);
+        }
+    }
+}
+class KeyHints : Smooth {
+    static readonly string[][] K = { new[] { "F9", "FPS и время кадра" }, new[] { "F10", "меню Larp" }, new[] { "F7", "вид от первого лица" }, new[] { "F8", "камера в машине" } };
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; UI.Hq(g); g.Clear(BackColor); g.ScaleTransform(UI.S, UI.S);
+        float x = 0;
+        using (var fk = UI.F(8.5f, FontStyle.Bold)) using (var ft = UI.F(8.5f))
+            foreach (var k in K) {
+                var kr = new RectangleF(x, 4, 36, 24);
+                using (var p = UI.Round(kr, 6)) { using (var b = new SolidBrush(UI.Card2)) g.FillPath(b, p); using (var pen = new Pen(UI.Line)) g.DrawPath(pen, p); }
+                UI.Text(g, k[0], fk, UI.Fg, kr, StringAlignment.Center);
+                float tw = g.MeasureString(k[1], ft).Width;
+                UI.Text(g, k[1], ft, UI.Muted, new RectangleF(x + 42, 4, tw + 4, 24));
+                x += 42 + tw + 22;
+            }
+    }
+}
+class Hero : Smooth {
+    Bitmap art; public string Version = "Larp"; public List<string> Chips = new List<string>();
+    public Hero() { BackColor = UI.Bg; }
+    protected override void OnResize(EventArgs e) { if (art != null) { art.Dispose(); art = null; } base.OnResize(e); }
+    static PointF Bez(PointF a, PointF b, PointF c, float t) { float u = 1 - t; return new PointF(u * u * a.X + 2 * u * t * b.X + t * t * c.X, u * u * a.Y + 2 * u * t * b.Y + t * t * c.Y); }
+    static void Palm(Graphics g, float bx, float by, float h, float lean, float s, Color c) {
+        var top = new PointF(bx + lean, by - h); var ctl = new PointF(bx + lean * 0.15f, by - h * 0.55f);
+        var left = new List<PointF>(); var right = new List<PointF>();
+        for (int i = 0; i <= 24; i++) {
+            float t = i / 24f; var p = Bez(new PointF(bx, by), ctl, top, t); var q = Bez(new PointF(bx, by), ctl, top, Math.Min(1, t + 0.01f));
+            float dx = q.X - p.X, dy = q.Y - p.Y, len = (float)Math.Sqrt(dx * dx + dy * dy) + 1e-3f; float w = (9 - 5 * t) * s;
+            left.Add(new PointF(p.X - dy / len * w, p.Y + dx / len * w)); right.Insert(0, new PointF(p.X + dy / len * w, p.Y - dx / len * w));
+        }
+        left.AddRange(right);
+        using (var b = new SolidBrush(c)) {
+            g.FillPolygon(b, left.ToArray());
+            float[] ang = { -172, -145, -115, -80, -48, -18, 12, 196 };
+            for (int k = 0; k < ang.Length; k++) {
+                double a = ang[k] * Math.PI / 180; float L = (74 + (k % 3) * 8) * s;
+                var tip = new PointF(top.X + (float)Math.Cos(a) * L, top.Y + (float)Math.Sin(a) * L * 0.5f + 38 * s);
+                var mid = new PointF(top.X + (float)Math.Cos(a) * L * 0.55f, top.Y + (float)Math.Sin(a) * L * 0.45f - 10 * s);
+                using (var p = new GraphicsPath()) {
+                    float th = 9 * s;
+                    p.AddBezier(top, new PointF(mid.X, mid.Y - th), new PointF(mid.X + (tip.X - mid.X) * 0.6f, mid.Y + (tip.Y - mid.Y) * 0.4f - th * 0.4f), tip);
+                    p.AddBezier(tip, new PointF(mid.X + (tip.X - mid.X) * 0.5f, mid.Y + (tip.Y - mid.Y) * 0.6f + th * 0.3f), new PointF(mid.X, mid.Y + th * 0.6f), top);
+                    g.FillPath(b, p);
+                }
+            }
+            g.FillEllipse(b, top.X - 6 * s, top.Y - 2 * s, 12 * s, 12 * s);
+        }
+    }
+    void Render() {
+        art = new Bitmap(Math.Max(1, Width), Math.Max(1, Height));
+        using (var g = Graphics.FromImage(art)) {
+            UI.Hq(g); float W = Width, H = Height, hz = H * 0.66f;
+            var sky = new RectangleF(0, 0, W, hz + 1);
+            using (var b = new LinearGradientBrush(sky, Color.Black, Color.Black, LinearGradientMode.Vertical)) {
+                var cb = new ColorBlend(4); cb.Colors = new[] { Color.FromArgb(20, 8, 46), Color.FromArgb(88, 24, 110), Color.FromArgb(230, 70, 150), Color.FromArgb(255, 150, 70) }; cb.Positions = new[] { 0f, 0.45f, 0.82f, 1f };
+                b.InterpolationColors = cb; g.FillRectangle(b, sky);
+            }
+            var rnd = new Random(7);
+            for (int i = 0; i < 70; i++) { float x = (float)rnd.NextDouble() * W, y = (float)rnd.NextDouble() * hz * 0.5f; int a = 60 + rnd.Next(150); float sz = rnd.Next(3) == 0 ? 2f : 1.2f; using (var b = new SolidBrush(Color.FromArgb(a, 255, 230, 250))) g.FillEllipse(b, x, y, sz, sz); }
+            float sr = H * 0.30f; var sc = new PointF(W * 0.70f, hz - sr * 0.35f);
+            var sunR = new RectangleF(sc.X - sr, sc.Y - sr, sr * 2, sr * 2);
+            for (int i = 6; i >= 1; i--) using (var b = new SolidBrush(Color.FromArgb(10, 255, 120, 170))) g.FillEllipse(b, RectangleF.Inflate(sunR, i * 9, i * 9));
+            using (var sp = new GraphicsPath()) {
+                sp.AddEllipse(sunR);
+                using (var reg = new Region(sp)) {
+                    for (int i = 0; i < 7; i++) { float y = sc.Y + sr * (0.05f + i * 0.14f); float th = 2 + i * 1.6f; reg.Exclude(new RectangleF(sunR.X - 2, y, sunR.Width + 4, th)); }
+                    using (var b = new LinearGradientBrush(sunR, Color.FromArgb(255, 240, 120), Color.FromArgb(255, 70, 150), LinearGradientMode.Vertical)) g.FillRegion(b, reg);
+                }
+            }
+            var sea = new RectangleF(0, hz, W, H - hz);
+            using (var b = new LinearGradientBrush(sea, Color.FromArgb(48, 14, 72), Color.FromArgb(13, 13, 18), LinearGradientMode.Vertical)) g.FillRectangle(b, sea);
+            
+            using (var pen = new Pen(Color.FromArgb(70, 255, 79, 168), 1f)) {
+                for (int i = 1; i < 12; i++) { float t = i / 12f; float y = hz + (H - hz) * t * t; g.DrawLine(pen, 0, y, W, y); }
+                for (int i = -16; i <= 16; i++) g.DrawLine(pen, W * 0.5f + i * 8, hz, W * 0.5f + i * W / 9f, H);
+            }
+            for (int i = 0; i < 16; i++) { float t = i / 16f; float yy = hz + 4 + (H - hz) * 0.8f * t; float ww = sr * (1.7f - t * 1.1f); using (var pen = new Pen(Color.FromArgb((int)(150 * (1 - t)), 255, 170 - (int)(60 * t), 130), 1.5f + t * 2.5f)) g.DrawLine(pen, sc.X - ww / 2, yy, sc.X + ww / 2, yy); }
+            using (var pen = new Pen(Color.FromArgb(160, 255, 200, 120), 1.4f)) g.DrawLine(pen, 0, hz, W, hz);
+            Color pc = Color.FromArgb(14, 6, 22);
+            Palm(g, W * 0.93f, H + 6, H * 0.92f, -W * 0.05f, H / 300f * 1.15f, pc);
+            Palm(g, W * 0.985f, H + 6, H * 0.70f, -W * 0.02f, H / 300f * 0.9f, pc);
+            Palm(g, W * 0.52f, H + 4, H * 0.46f, W * 0.015f, H / 300f * 0.6f, Color.FromArgb(200, pc));
+            using (var b = new LinearGradientBrush(new RectangleF(0, 0, W * 0.62f, H), Color.FromArgb(235, 13, 13, 18), Color.FromArgb(0, 13, 13, 18), LinearGradientMode.Horizontal)) g.FillRectangle(b, 0, 0, W * 0.62f - 1, H);
+            using (var b = new LinearGradientBrush(new RectangleF(0, H * 0.55f, W, H * 0.45f + 1), Color.FromArgb(0, 13, 13, 18), Color.FromArgb(200, 13, 13, 18), LinearGradientMode.Vertical)) g.FillRectangle(b, 0, H * 0.55f + 1, W, H * 0.45f - 1);
+        }
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        if (art == null) Render();
+        var g = e.Graphics; UI.Hq(g); g.Clear(BackColor); g.ScaleTransform(UI.S, UI.S);
+        var r = new RectangleF(0, 0, LW - 1, LH - 1);
+        using (var p = UI.Round(r, 20)) {
+            g.SetClip(p); g.DrawImage(art, new RectangleF(0, 0, LW, LH)); g.ResetClip();
+            using (var pen = new Pen(Color.FromArgb(60, 255, 255, 255))) g.DrawPath(pen, p);
+        }
+        var badge = new RectangleF(32, 28, 0, 24);
+        using (var f = UI.F(8.5f, FontStyle.Bold)) {
+            badge.Width = g.MeasureString(Version.ToUpper(), f).Width + 18;
+            using (var p = UI.Round(badge, 12)) using (var b = new SolidBrush(Color.FromArgb(160, 255, 79, 168))) g.FillPath(b, p);
+            UI.Text(g, Version.ToUpper(), f, Color.White, badge, StringAlignment.Center);
+        }
+        using (var f = UI.D(50f, FontStyle.Bold)) UI.Text(g, "KARA", f, Color.White, new RectangleF(24, 56, 520, 84), StringAlignment.Near, StringAlignment.Center);
+        using (var f = UI.Script(30f)) UI.Text(g, "Launcher", f, UI.Accent, new RectangleF(34, 128, 420, 56), StringAlignment.Near, StringAlignment.Center);
+        using (var f = UI.F(9.5f)) UI.Text(g, "Сборка Kara: свой обход зависания RT · профиль Xbox Series X", f, Color.FromArgb(210, UI.Fg), new RectangleF(34, 186, 600, 22));
+        float x = 34;
+        using (var f = UI.F(8.5f, FontStyle.Bold))
+            foreach (var c in Chips) {
+                float w = g.MeasureString(c, f).Width + 20; var cr = new RectangleF(x, LH - 52, w, 26);
+                using (var p = UI.Round(cr, 13)) { using (var b = new SolidBrush(Color.FromArgb(160, 23, 23, 31))) g.FillPath(b, p); using (var pen = new Pen(Color.FromArgb(70, 255, 255, 255))) g.DrawPath(pen, p); }
+                UI.Text(g, c, f, UI.Fg, cr, StringAlignment.Center); x += w + 8;
+            }
+    }
+}
+
+class Page : Panel {
+    public Page() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true); BackColor = UI.Bg; }
+    public void Header(string title, string sub) {
+        Controls.Add(new Label { Text = title, Font = UI.LD(20f), ForeColor = UI.Fg, BackColor = UI.Bg, AutoSize = true, Location = new Point(22, 0) });
+        Controls.Add(new Label { Text = sub, Font = UI.LF(9.5f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = false, Size = new Size(990, 22), Location = new Point(26, 42) });
+    }
+}
+class MainForm : Form {
+    readonly string homeDir, dataDir, iniPath, prefsPath, verPath; string gameDir; bool legacy, snapshotting, installing; GlowButton installBtn; Label gameLbl; string larpDir; DarkSelect cVer; readonly List<string> verDirs = new List<string>(); Label cap; Card buildCard;
+    DarkSelect cPreset, cRes, cDlss, cFg, cDetail, cLight, cShadow, cWindow, cFps, cPrompts, cHang, cTaa, cKeep, cRefl, cMouse, cCap, cWait, cRr, cSharp, cExpo, cVib, cVign, cDof, cFlare, cHdr; bool applying; Card picNote;
+    Segmented seg; Hero hero; SessionCard session, histCard; SessionList histList; List<SessionStats> hist = new List<SessionStats>(); string histPath; TotalBadge totHome, totHist; Label status; GlowButton play, warm;
+    readonly List<Page> pages = new List<Page>(); readonly List<NavItem> navs = new List<NavItem>();
+    const string SIX = "3592426e3e9142d8,36f04a4ed0ad1d9b,6d7fe7745ab9c6d8,b58eb3ca6ee46427,f22a76fcb967ee59,f607780aa8e502d0";
+    // RTDistantShadowTrace* (32_Tiled, TemporalUpsample4X32_Tiled, LeakPlug32_Tiled, LeakPlugTemporalUpsample4X32_Tiled): hung the 4080 in heavy/open spots (DRED 2026-12-06)
+    const string DIST = "a1b20bc47e3c9597,17829ac71aab4e8d,e8c962358d862e3f,afeea48bbb9913ad";
+    const int SB = 76, TB = 44;
+    public const string LauncherVersion = "1.0.0";
+    const string Repo = "alexander-zolkin/kara-launcher";
+    // the VODKA release the launcher installs, and Kara's RT fix built from its sources (rtfix/vodka-0.6.3 in the repository)
+    const string VodkaVer = "0.6.3";
+    const string VodkaZipUrl = "https://github.com/skuza-oss/vodka/releases/download/v0.6.3/vodka-win64.zip";
+    const string VodkaZipSha = "648141989cbd35a587e784c62411f35020a91a6a2b477e69dbe3951f2b952786";
+    const string RtfixUrl = "https://github.com/" + Repo + "/releases/download/v1.0.0/kara-rtfix-vodka-0.6.3.zip";
+    const string RtfixSha = "74eccab8f567c518151f09cd3e7edca9edab3a137ec31372c9c1b19e6962a3ba";
+    // Bandaid's scripts\launch.ps1 switches (efa018b) but LARP_PERF_OVERLAY and LARP_CONTROLS
+    const string BDSW = "LARP_DEFER=1;LARP_DEFER_WORKERS=8;LARP_INSN_RECORD=1;LARP_D3D12_BACKGROUND=0;LARP_PATCH_CLZERO=1;LARP_FEED_COPY=unlocked;LARP_HEAP_LOOKS=lean;LARP_HEAP_AHEAD=1;LARP_FEED_SEND=prepared;LARP_TRIM=1;LARP_QOS=high;LARP_REPLAY=lean;LARP_EXEC_BATCH=1;LARP_OPUS=lib;LARP_INFLATE=libdeflate;LARP_PIECES=fast;LARP_PIECES_TAKE=apart;LARP_TEX_AHEAD=1;LARP_OVERLAY_THREAD=1;LARP_CHAIN_PRIO=title;LARP_LOCK_BOOST=1;LARP_CORES=smt;LARP_XLATE_PLACE=slow-first;LARP_NO_BOOST=1;LARP_ARENA_KEEP=256;LARP_HOST_DEDUPE=1;LARP_EXEC_HELP=1;LARP_COPY_FAST=1;LARP_VIEW_LEAKS=1;LARP_VIEW_FINISH_GUARD=1;LARP_AUDIO_MIX_UNLOCK=1;LARP_APU_AHEAD=1;LARP_DSP_AHEAD=1;LARP_MADE_YIELD=1;LARP_CARD_MARKS=lists;LARP_MESH_WARM=1;LARP_PIPE_SKIP=wide;LARP_COMPILE_ASYNC=1;LARP_INPLACE=1;LARP_MOUSE_THREAD=1;LARP_MENU=imgui;LARP_AUDIO_HELPER=fast;LARP_WARM=used;LARP_BACKBUFFER_BUDGET=fit;LARP_DRIVER_CACHE_TRIM=1;LARP_COPY_SLABS=1;LARP_ONE_MAKER=1;LARP_BUFFER_AHEAD=1;LARP_PLANE_COMPOSITE=1;LARP_HEAP_COPY_COMPACT=1";
+
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
+
+    public MainForm() {
+        homeDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+        // saves and game settings are shared by every Larp version: <game>\Larp-data if it exists, else this folder's data
+        string shared = Path.Combine(Path.GetDirectoryName(homeDir), "Larp-data");
+        legacy = Directory.Exists(shared);
+        dataDir = legacy ? shared : Path.Combine(homeDir, "data");
+        iniPath = Path.Combine(dataDir, @"7952987A\settings.ini");
+        prefsPath = Path.Combine(homeDir, "kara-launcher.txt");
+        verPath = Path.Combine(homeDir, "kara-launcher-version.txt");
+        histPath = legacy ? Path.Combine(Path.GetDirectoryName(homeDir), "kara-sessions.txt") : Path.Combine(homeDir, "kara-sessions.txt");
+        DetectGpu(); SessionHistory.ImportVil = legacy;
+        string gd = Path.Combine(homeDir, "game-dir.txt");
+        gameDir = File.Exists(gd) ? File.ReadAllLines(gd)[0].Trim() : "";
+        FindVersions();
+        larpDir = verDirs.Count > 0 ? verDirs[0] : homeDir;
+        try { if (File.Exists(verPath)) { string want = File.ReadAllText(verPath).Trim(); foreach (var d in verDirs) if (string.Equals(Path.GetFileName(d), want, StringComparison.OrdinalIgnoreCase)) larpDir = d; } } catch { }
+        string ver = verDirs.Count > 0 ? VerName(larpDir) : "нет сборки";
+
+        Text = "Kara Launcher"; StartPosition = FormStartPosition.CenterScreen; FormBorderStyle = FormBorderStyle.None;
+        BackColor = UI.Bg; ForeColor = UI.Fg; Font = UI.F(10f); ClientSize = new Size(1120, 720); DoubleBuffered = true;
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+        var side = new Sidebar { Location = new Point(0, 0), Size = new Size(SB, 720) };
+        Controls.Add(side);
+        string[][] nav = { new[] { "\uE80F", "Главная" }, new[] { "\uE7F4", "Графика" }, new[] { "\uE706", "Свет и RT" }, new[] { "\uE790", "Картинка" }, new[] { "\uE7FC", "Игра" }, new[] { "\uE946", "Сборка" }, new[] { "\uE81C", "История" } };
+        for (int i = 0; i < nav.Length; i++) { int idx = i; var n = new NavItem(nav[i][0], nav[i][1]) { Location = new Point(6, 84 + i * 66) }; n.Click += (s, e) => ShowPage(idx); navs.Add(n); side.Controls.Add(n); }
+        var logsBtn = new NavItem("\uE8B7", "Логи") { Location = new Point(6, 720 - 76) };
+        logsBtn.Click += (s, e) => { Directory.CreateDirectory(Path.Combine(larpDir, "logs")); Process.Start("explorer.exe", Path.Combine(larpDir, "logs")); };
+        side.Controls.Add(logsBtn);
+        side.MouseDown += Drag;
+
+        var close = new GlyphButton("\uE8BB") { Danger = true, Location = new Point(1120 - 46, 0) }; close.Click += (s, e) => Close();
+        var min = new GlyphButton("\uE921") { Location = new Point(1120 - 92, 0) }; min.Click += (s, e) => WindowState = FormWindowState.Minimized;
+        Controls.Add(close); Controls.Add(min);
+        cap = new Label { Text = "Kara Launcher  ·  " + ver, Font = UI.LF(9f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = true, Location = new Point(SB + 24, 13) };
+        cap.MouseDown += Drag; Controls.Add(cap);
+        MouseDown += Drag;
+
+        for (int i = 0; i < 7; i++) { var p = new Page { Location = new Point(SB, TB), Size = new Size(1120 - SB, 720 - TB), Visible = false }; pages.Add(p); Controls.Add(p); }
+
+        cPreset = new DarkSelect(new[] { "Свой", "Качество", "Баланс", "Производительность", "Максимум FPS" });
+        cRes = new DarkSelect(new[] { "2560x1440", "3840x2160", "1920x1080" });
+        cDlss = new DarkSelect(new[] { "Качество", "Баланс", "Производительность", "Ультра-производительность", "Выкл (апскейлер игры)" });
+        cFg = new DarkSelect(new[] { "Выкл", "DLSS ×2", "MVFG ×3", "MVFG ×4" });
+        cDetail = new DarkSelect(new[] { "Высокая (как на Xbox)", "Средняя", "Низкая", "Минимум" });
+        cLight = new DarkSelect(new[] { "Полный свет RT (рекомендуется)", "Свет неба (запасной, как раньше)", "Без RT (если игра виснет на месте)", "Поиск зависания (DRED)" });
+        cTaa = new DarkSelect(new[] { "Включено (меньше зерна)", "Выключено (резче, но зернит)" });
+        cShadow = new DarkSelect(new[] { "Нет", "Слабая", "Средняя", "Сильная" });
+        cWindow = new DarkSelect(new[] { "Без рамки", "Полный экран", "В окне" });
+        cFps = new DarkSelect(new[] { "Показывать (F9 — скрыть)", "Скрыть (F9 — показать)" });
+        cPrompts = new DarkSelect(new[] { "Геймпад Xbox", "Геймпад PlayStation", "Клавиатура", "Авто (по тому, что подключено)" });
+        cHang = new DarkSelect(new[] { "Ждать, пока отвиснет", "Закрыть через 30 с (как в игре)" });
+        cMouse = new DarkSelect(new[] { "Выкл (только геймпад)", "Вкл (мышь и клавиатура)" });
+        cRefl = new DarkSelect(new[] { "Как в игре", "Низкие", "Средние" });
+        cKeep = new DarkSelect(new[] { "Только использованные" });
+        cCap = new DarkSelect(new[] { "60 к/с", "30 к/с (ровнее, с генерацией = 60)" });
+        cWait = new DarkSelect(new[] { "Не ждать дольше 8 мс", "Ждать сборки (рывок)" });
+        cRr = new DarkSelect(new[] { "Выкл (быстрее)", "Вкл (−3–6% FPS)" });
+        cSharp = new DarkSelect(new[] { "Выкл", "Слабая (0.2)", "Средняя (0.4)", "Сильная (0.6)" });
+        cExpo = new DarkSelect(new[] { "Как в игре", "Темнее (−0.5)", "Чуть темнее (−0.25)", "Чуть светлее (+0.25)", "Светлее (+0.5)" });
+        cVib = new DarkSelect(new[] { "Как в игре", "Сочнее (+0.15)", "Ещё сочнее (+0.3)" });
+        cVign = new DarkSelect(new[] { "Вкл (как в игре)", "Выкл" });
+        cDof = new DarkSelect(new[] { "Вкл (как в игре)", "Выкл" });
+        cFlare = new DarkSelect(new[] { "Вкл (как в игре)", "Выкл" });
+        cHdr = new DarkSelect(new[] { "Выкл", "Вкл (HDR10)" });
+
+        var home = pages[0];
+        hero = new Hero { Location = new Point(24, 0), Size = new Size(996, 330), Version = ver };
+        hero.MouseDown += Drag; home.Controls.Add(hero);
+        play = new GlowButton { Text = "ИГРАТЬ", Glyph = "\uE768", Primary = true, Location = new Point(24 - 14, 350 - 14), Size = new Size(300 + 28, 70 + 28), BackColor = UI.Bg };
+        play.Click += (s, e) => Play(); home.Controls.Add(play);
+        warm = new GlowButton { Text = "Прогреть шейдеры", Glyph = "\uE945", Primary = false, Font = UI.F(10.5f, FontStyle.Bold), Sub = "после обновления Larp", Location = new Point(340, 350), Size = new Size(216, 70) };
+        warm.Click += (s, e) => Play(true); home.Controls.Add(warm);
+        status = new Label { Text = "Готово к запуску.", Font = UI.LF(9f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = false, Size = new Size(540, 22), Location = new Point(26, 432) };
+        home.Controls.Add(status);
+        home.Controls.Add(new Label { Text = "ПРОФИЛЬ", Font = UI.LF(8f, FontStyle.Bold), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = true, Location = new Point(26, 470) });
+        seg = new Segmented(new[] { "Качество", "Баланс", "Произв.", "Макс FPS", "Свой" }) { Location = new Point(24, 494), Size = new Size(532, 44) };
+        home.Controls.Add(seg);
+        session = new SessionCard { Location = new Point(588, 350), Size = new Size(432, 188) };
+        session.Nav += d => ShowSession(session.Index + d); session.TitleClick += (s, e) => ShowPage(6);
+        home.Controls.Add(session);
+        home.Controls.Add(new KeyHints { Location = new Point(24, 566), Size = new Size(660, 32) });
+        totHome = new TotalBadge { Location = new Point(700, 566), Size = new Size(320, 32), Cursor = Cursors.Hand }; totHome.Click += (s, e) => ShowPage(6); home.Controls.Add(totHome); totHome.BringToFront();
+        home.Controls.Add(new Label { Text = "СБОРКА", Font = UI.LF(8f, FontStyle.Bold), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = true, Location = new Point(26, 624) });
+        var vl = new string[verDirs.Count]; for (int i = 0; i < vl.Length; i++) vl[i] = VerLabel(verDirs[i]);
+        cVer = new DarkSelect(vl) { Location = new Point(132, 614), Size = new Size(424, 36), BackColor = UI.Bg };
+        cVer.SelectedIndex = Math.Max(0, verDirs.IndexOf(larpDir));
+        cVer.SelectedIndexChanged += (s, e) => { if (cVer.SelectedIndex < verDirs.Count) SwitchVersion(verDirs[cVer.SelectedIndex]); };
+        if (verDirs.Count == 0) cVer.Items.Add("— сборка не установлена —");
+        home.Controls.Add(cVer);
+        home.Controls.Add(new Label { Text = "Сейвы общие для всех версий: " + Path.GetFileName(dataDir == Path.Combine(homeDir, "data") ? homeDir + "\\data" : dataDir), Font = UI.LF(9f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = true, Location = new Point(590, 624) });
+
+        var gp = pages[1]; gp.Header("Графика", "Разрешение, DLSS и детали заметно влияют на FPS в Bandaid и VODKA; в Larp почти нет — там упор в процессор.");
+        int y = 82;
+        SettingCard(gp, 24, y, "Профиль", "Быстрые наборы настроек", cPreset); SettingCard(gp, 534, y, "Разрешение", "Вывод игры", cRes); y += 100;
+        SettingCard(gp, 24, y, "DLSS", "Режим апскейла", cDlss); SettingCard(gp, 534, y, "Генерация кадров", "Удваивает кадры на экране", cFg); y += 100;
+        SettingCard(gp, 24, y, "Графика игры", "Дальность, тени, растительность", cDetail); SettingCard(gp, 534, y, "Сглаживание игры", "TAA игры поверх DLSS", cTaa); y += 100;
+        SettingCard(gp, 24, y, "Подсветка теней", "Гамма для тёмных мест", cShadow); SettingCard(gp, 534, y, "Окно", "Как показывать игру", cWindow); y += 100;
+        SettingCard(gp, 24, y, "Отражения", "Качество отражений игры", cRefl);
+
+        var lp = pages[2]; lp.Header("Свет и RT", "Как сборка Kara обходит зависание RT-шейдеров освещения на RTX 4080.");
+        SettingCard(lp, 24, 82, "Освещение (RT)", "Режим обхода зависания", cLight, 996);
+        lp.Controls.Add(new Card { Location = new Point(24, 184), Size = new Size(996, 236), Title = "Что значат режимы",
+            Desc = "•  Полный свет — все RT-шейдеры света и дальние RT-тени считают настоящую сцену: правильный свет в помещениях, тени вдали. Чтобы RTX 4080 не висла, эти шейдеры видят стекло и листву непрозрачными (так же, как ближние RT-тени). Larp 1.2.1 и новее со сборкой Kara; на других версиях включится «Свет неба».\n\n•  Свет неба — запасной режим, как было раньше: шейдеры света видят пустую сцену и небо, в помещениях «иней» на стёклах и тёмные углы; дальних RT-теней нет.\n\n•  Без RT — если игра виснет в каком-то месте: уйти оттуда, сохраниться и вернуть основной режим.\n\n•  Поиск зависания (DRED) — полный свет плюс запись: если игра повиснет, в логе будет видно, какой шейдер виноват." });
+
+        var pp = pages[3]; pp.Header("Картинка", "Новые настройки картинки. Где названы сборки, работает только в них; остальное — везде.");
+        SettingCard(pp, 24, 82, "Ray Reconstruction", "Шумодав DLSS · Bandaid, VODKA", cRr); SettingCard(pp, 534, 82, "Резкость", "Повышение резкости · не Larp 1.2", cSharp);
+        SettingCard(pp, 24, 182, "Экспозиция", "Темнее или светлее · не VODKA", cExpo); SettingCard(pp, 534, 182, "Насыщенность", "Цвета сочнее · Bandaid", cVib);
+        SettingCard(pp, 24, 282, "Виньетка", "Тёмные края · Bandaid, VODKA", cVign); SettingCard(pp, 534, 282, "Глубина резкости", "Размытие фона · Bandaid, VODKA", cDof);
+        SettingCard(pp, 24, 382, "Блики от солнца", "Lens flare · Bandaid", cFlare); SettingCard(pp, 534, 382, "HDR", "Только для HDR-монитора", cHdr);
+        picNote = new Card { Location = new Point(24, 482), Size = new Size(996, 130), Title = "Что работает сейчас", Desc = "" }; pp.Controls.Add(picNote);
+
+        var gm = pages[4]; gm.Header("Игра", "Подсказки, оверлей и поведение при зависании.");
+        SettingCard(gm, 24, 82, "FPS на экране", "Оверлей Larp (F9)", cFps); SettingCard(gm, 534, 82, "Подсказки кнопок", "Какие иконки показывать", cPrompts);
+        SettingCard(gm, 24, 182, "Если игра замрёт", "Сторожевой таймер игры", cHang); SettingCard(gm, 534, 182, "Лимит кадров", "Ровнее кадры — меньше рывков", cCap); SettingCard(gm, 534, 282, "Новый шейдер в игре", "Рывок или объект чуть позже", cWait); SettingCard(gm, 24, 282, "Мышь", "В игре и на карте", cMouse);
+
+        var ab = pages[5]; ab.Header("Сборка", "Kara Launcher " + LauncherVersion + " ставит официальный VODKA и накладывает на NVIDIA RT-фикс Kara. Сборка выбирается на главной.");
+        ab.Controls.Add(new Card { Location = new Point(24, 82), Size = new Size(486, 236), Title = "Что делает лончер",
+            Desc = "•  Скачивает официальный релиз VODKA " + VodkaVer + " (skuza-oss/vodka) и сверяет его SHA-256.\n\n•  Ставит к нему D3D12, DLSS, Streamline, FSR и SDL3 официальным скриптом VODKA (суммы сверяет он сам).\n\n•  На NVIDIA меняет 11 RT-шейдеров света и теней на версии с непрозрачными лучами: без этого RTX 40 виснет (larpcity/larp #3813). Оригиналы — в shader-replace-orig.\n\n•  Файлов игры в лончере нет: нужен свой дамп." });
+        buildCard = new Card { Location = new Point(534, 82), Size = new Size(486, 236), Title = BuildTitle(larpDir), Desc = BuildText(larpDir) }; ab.Controls.Add(buildCard);
+        installBtn = new GlowButton { Text = "Установить VODKA " + VodkaVer, Glyph = "\uE896", Primary = false, Font = UI.F(10f, FontStyle.Bold), Location = new Point(24, 338), Size = new Size(250, 52) };
+        installBtn.Click += (s, e) => InstallVodka(); ab.Controls.Add(installBtn);
+        var gdb = new GlowButton { Text = "Папка игры…", Glyph = "\uE838", Primary = false, Font = UI.F(10f, FontStyle.Bold), Location = new Point(290, 338), Size = new Size(200, 52) };
+        gdb.Click += (s, e) => AskGameDir(); ab.Controls.Add(gdb);
+        var gh = new GlowButton { Text = "RT-фикс: PR #3813", Glyph = "\uE8A7", Primary = false, Font = UI.F(10f, FontStyle.Bold), Location = new Point(534, 338), Size = new Size(230, 52) };
+        gh.Click += (s, e) => { try { Process.Start("https://github.com/larpcity/larp/pull/3813"); } catch { } };
+        ab.Controls.Add(gh);
+        var rp = new GlowButton { Text = "Лончер на GitHub", Glyph = "\uE774", Primary = false, Font = UI.F(10f, FontStyle.Bold), Location = new Point(780, 338), Size = new Size(240, 52) };
+        rp.Click += (s, e) => { try { Process.Start("https://github.com/" + Repo); } catch { } };
+        ab.Controls.Add(rp);
+        gameLbl = new Label { Font = UI.LF(9f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = false, Size = new Size(996, 44), Location = new Point(26, 404) };
+        ab.Controls.Add(gameLbl); UpdateGameLabel();
+
+        var hp = pages[6]; hp.Header("История", "Все запуски по логам: время в игре и FPS. Клик по строке, ↑↓ или ‹ › — выбрать сессию.");
+        hp.Controls[hp.Controls.Count - 1].Width = 500; totHist = new TotalBadge { Big = true, Location = new Point(540, 0), Size = new Size(480, 64) }; hp.Controls.Add(totHist); totHist.BringToFront();
+        histCard = new SessionCard { Wide = true, Location = new Point(24, 82), Size = new Size(996, 200) };
+        histCard.Nav += d => ShowSession(histCard.Index + d); hp.Controls.Add(histCard);
+        histList = new SessionList { Location = new Point(24, 298), Size = new Size(996, 362) };
+        histList.Picked += i => ShowSession(i); hp.Controls.Add(histList);
+        cPreset.SelectedIndexChanged += (s, e) => { ApplyPreset(); SyncSeg(); UpdateChips(); };
+        seg.SelectedIndexChanged += (s, e) => { if (applying) return; int[] map = { 1, 2, 3, 4, 0 }; cPreset.SelectedIndex = map[seg.SelectedIndex]; };
+        foreach (var c in new[] { cRes, cDlss, cFg, cDetail, cLight, cShadow }) c.SelectedIndexChanged += (s, e) => { if (!applying && cPreset.SelectedIndex != 0) { applying = true; cPreset.SelectedIndex = 0; applying = false; SyncSeg(); } UpdateChips(); };
+        foreach (var c in new[] { cTaa, cWindow, cFps, cPrompts, cHang, cKeep, cRefl, cMouse, cCap, cWait, cRr, cSharp, cExpo, cVib, cVign, cDof, cFlare, cHdr }) c.SelectedIndexChanged += (s, e) => UpdateChips();
+        LoadPrefs(); SyncSeg(); UpdateChips(); UpdatePicNote(); RefreshSession();
+        if (UI.S != 1f) Scale(new SizeF(UI.S, UI.S));
+        ShowPage(0);
+    }
+    protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ClassStyle |= 0x20000; return cp; } }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); try { int v = 2; DwmSetWindowAttribute(Handle, 33, ref v, 4); int dark = 1; DwmSetWindowAttribute(Handle, 20, ref dark, 4); } catch { } }
+    void Drag(object s, MouseEventArgs e) { if (e.Button != MouseButtons.Left) return; ReleaseCapture(); SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); }
+
+    void SettingCard(Page p, int x, int y, string title, string desc, DarkSelect sel, int w = 486) {
+        var c = new Card { Location = new Point(x, y), Size = new Size(w, 84), Title = title, Desc = desc, TextRight = Math.Min(320, w / 2) + 10 };
+        int sw = Math.Min(320, w / 2);
+        sel.Location = new Point(w - sw - 18, 24); sel.Size = new Size(sw, 36); sel.BackColor = UI.Card;
+        c.Controls.Add(sel); p.Controls.Add(c);
+    }
+    void FindVersions() {
+        verDirs.Clear();
+        var roots = new List<string>();
+        try { var parent = Directory.GetParent(homeDir); if (parent != null) roots.Add(parent.FullName); } catch { }
+        roots.Add(Path.Combine(homeDir, "builds"));
+        foreach (var root in roots) {
+            try {
+                if (!Directory.Exists(root)) continue;
+                foreach (var d in Directory.GetDirectories(root)) {
+                    string n = Path.GetFileName(d), full = d.TrimEnd('\\');
+                    bool ok = (n.StartsWith("Larp-v", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(d, @"bin\larp.exe")))
+                        || (n.StartsWith("Bandaid", StringComparison.OrdinalIgnoreCase) && IsBandaid(d))
+                        || (n.StartsWith("Vodka", StringComparison.OrdinalIgnoreCase) && IsVodka(d));
+                    if (ok && !verDirs.Exists(x => string.Equals(x, full, StringComparison.OrdinalIgnoreCase))) verDirs.Add(full);
+                }
+            } catch { }
+        }
+        if (File.Exists(Path.Combine(homeDir, @"bin\larp.exe")) && !verDirs.Exists(x => string.Equals(x, homeDir, StringComparison.OrdinalIgnoreCase))) verDirs.Add(homeDir);
+        for (int i = 0; i < verDirs.Count; i++) if (string.Equals(verDirs[i], homeDir, StringComparison.OrdinalIgnoreCase)) verDirs[i] = homeDir;
+        verDirs.Sort((a, b) => VerKey(b).CompareTo(VerKey(a)));
+    }
+    static long VerKey(string dir) {
+        var m = Regex.Match(Path.GetFileName(dir), @"(\d+)\.(\d+)\.(\d+)");
+        return m.Success ? long.Parse(m.Groups[1].Value) * 1000000 + long.Parse(m.Groups[2].Value) * 1000 + long.Parse(m.Groups[3].Value) : 0;
+    }
+    static string VerName(string dir) { string n = Path.GetFileName(dir); if (n.StartsWith("Vodka", StringComparison.OrdinalIgnoreCase)) return "VODKA" + n.Substring(5).Replace("-", " "); return n.Replace("Larp-v", "Larp ").Replace("Larp-", "Larp "); }
+    static bool IsBandaid(string dir) { return File.Exists(Path.Combine(dir, @"bin\bandaid.exe")); }
+    static bool IsVodka(string dir) { return File.Exists(Path.Combine(dir, @"bin\vodka.exe")); }
+    static string BuildTitle(string dir) { return IsBandaid(dir) ? "Сборка Bandaid" : IsVodka(dir) ? "Сборка VODKA" : File.Exists(Path.Combine(dir, @"bin\larp.exe")) ? "Официальная сборка" : "Сборка не установлена"; }
+    string VerLabel(string dir) {
+        string s = VerName(dir); if (IsBandaid(dir)) return s + "  · быстрее, RT-фикс Kara"; if (IsVodka(dir)) return VerName(dir) + (legacy || File.Exists(Path.Combine(dir, @"bin\shader-replace-orig\3592426e3e9142d8.compute.dxil")) ? "  · RT-фикс Kara" : "");
+        if (verDirs.Count > 1 && dir == verDirs[0]) s += "  · новая";
+        if (!File.Exists(Path.Combine(dir, @"bin\larp-kara.exe"))) s += "  · без сборки Kara";
+        return s;
+    }
+    static string BuildText(string dir) { try { var bt = Path.Combine(dir, "BUILD.txt"); if (File.Exists(bt)) return string.Join("\n", File.ReadAllLines(bt)); } catch { } return IsBandaid(dir) || IsVodka(dir) || File.Exists(Path.Combine(dir, @"bin\larp.exe")) ? "BUILD.txt не найден" : "Нажми «Установить VODKA» ниже: лончер скачает официальный релиз, поставит к нему всё нужное и наложит RT-фикс."; }
+    void SwitchVersion(string dir) {
+        larpDir = dir; string ver = VerName(dir);
+        try { File.WriteAllText(verPath, Path.GetFileName(dir)); } catch { }
+        cap.Text = "Kara Launcher  ·  " + ver; hero.Version = ver; hero.Invalidate();
+        buildCard.Title = BuildTitle(dir); buildCard.Desc = BuildText(dir); buildCard.Invalidate(); UpdateChips(); UpdatePicNote();
+        RefreshSession();
+        status.Text = IsBandaid(dir) ? "Выбран Bandaid. Сейвы общие; перед запуском лончер копирует их в Saves\\Bandaid-auto." : IsVodka(dir) ? "Выбран VODKA. Сейвы общие; перед запуском лончер копирует их в Saves\\Vodka-auto." : "Выбрана " + ver + ". Сейвы и настройки — общие.";
+    }
+    void ShowPage(int i) { for (int k = 0; k < pages.Count; k++) { pages[k].Visible = k == i; navs[k].Selected = k == i; navs[k].Invalidate(); } }
+    void SyncSeg() { bool was = applying; applying = true; int[] back = { 4, 0, 1, 2, 3 }; seg.SelectedIndex = back[Math.Max(0, cPreset.SelectedIndex)]; applying = was; }
+    void UpdateChips() {
+        if (hero == null) return;
+        string[] dl = { "DLSS Качество", "DLSS Баланс", "DLSS Произв.", "DLSS Ультра", "Без DLSS" };
+        string[] fg = { "", "Кадры ×2", "MVFG ×3", "MVFG ×4" };
+        string[] li = { "RT: полный свет", "RT: свет неба", "RT: выкл", "RT: DRED" };
+        hero.Chips = new List<string> { gpuName, cRes.SelectedItem.Replace("2560x1440", "1440p").Replace("3840x2160", "4K").Replace("1920x1080", "1080p"), (IsBandaid(larpDir) || IsVodka(larpDir)) && cRr.SelectedIndex == 1 && cDlss.SelectedIndex < 4 ? dl[cDlss.SelectedIndex].Replace("DLSS", "DLSS-RR") : dl[cDlss.SelectedIndex] };
+        if (fg[cFg.SelectedIndex].Length > 0) hero.Chips.Add(fg[cFg.SelectedIndex]);
+        hero.Chips.Add(li[cLight.SelectedIndex]); if (cHdr.SelectedIndex == 1) hero.Chips.Add("HDR"); hero.Invalidate();
+    }
+    void UpdatePicNote() {
+        if (warm != null) { warm.Sub = IsBandaid(larpDir) ? "Bandaid прогревает сам" : IsVodka(larpDir) ? "после обновления VODKA" : "после обновления Larp"; warm.Invalidate(); }
+        if (picNote == null) return;
+        picNote.Desc = IsBandaid(larpDir)
+            ? "Выбран Bandaid — работают все настройки на этой странице.\n\nRay Reconstruction на замере стоил 3–6% FPS, а днём на набережной разницы в картинке видно не было. Пробовать стоит ночью, в дождь и там, где много отражений."
+            : IsVodka(larpDir) ? "Выбран VODKA — работают Ray Reconstruction, резкость, виньетка, глубина резкости и HDR.\n\nЭкспозиция, насыщенность и блики в VODKA не настраиваются."
+            : "Выбран " + VerName(larpDir) + " — работают резкость, экспозиция и HDR.\n\nRay Reconstruction, виньетка и глубина резкости есть в Bandaid и VODKA, насыщенность и блики — только в Bandaid (сборка выбирается на главной, в списке «Версия Larp»).";
+        picNote.Invalidate();
+    }
+    void RefreshSession() { try { hist = SessionHistory.Scan(histPath, Sources()); } catch { } ShowSession(0); UpdateTotals(); }
+    void ShowSession(int i) {
+        i = Math.Max(0, Math.Min(i, hist.Count - 1));
+        foreach (var c in new[] { session, histCard }) if (c != null) { c.List = hist; c.Index = i; c.Invalidate(); }
+        if (histList != null) { histList.List = hist; histList.Index = i; histList.EnsureVisible(i); histList.Invalidate(); }
+    }
+
+    List<LogSource> Sources() {
+        var l = new List<LogSource>();
+        foreach (var d in verDirs) { string v = Regex.Match(Path.GetFileName(d), @"\d+(\.\d+)+").Value; l.Add(new LogSource { Dir = Path.Combine(d, "logs"), Pattern = "play*.log", Ver = v.Length > 0 ? v : Path.GetFileName(d) }); }
+        try { var parent = Directory.GetParent(homeDir); if (parent != null) foreach (var d in parent.GetDirectories("Darner*")) l.Add(new LogSource { Dir = Path.Combine(d.FullName, @"profile\logs"), Pattern = "darner-play*.log", Ver = "Darner", Darner = true, Tag = d.Name.Replace("Darner-v", "Darner ").Replace("Darner-", "Darner ") }); } catch { }
+        return l;
+    }
+    static string Port(SessionStats s) { return Regex.IsMatch(s.Ver, @"^\d") ? "Larp" : s.Ver; }
+    // minutes covered by the sessions, overlaps counted once (two logs of one evening may overlap: a hung run left open beside a new one)
+    static double Union(List<SessionStats> l) {
+        var iv = new List<KeyValuePair<DateTime, DateTime>>(); foreach (var s in l) if (s.End > s.Start) iv.Add(new KeyValuePair<DateTime, DateTime>(s.Start, s.End));
+        iv.Sort((a, b) => a.Key.CompareTo(b.Key));
+        double sum = 0; DateTime cs = DateTime.MinValue, ce = DateTime.MinValue;
+        foreach (var x in iv) { if (x.Key > ce) { if (ce > cs) sum += (ce - cs).TotalMinutes; cs = x.Key; ce = x.Value; } else if (x.Value > ce) ce = x.Value; }
+        if (ce > cs) sum += (ce - cs).TotalMinutes; return sum;
+    }
+    void UpdateTotals() {
+        double all = Union(hist) + SessionHistory.ExtraMinutes; DateTime since = DateTime.MaxValue;
+        var by = new Dictionary<string, List<SessionStats>>(); var order = new List<string>();
+        foreach (var s in hist) { if (s.Start < since) since = s.Start; string k = Port(s); if (!by.ContainsKey(k)) { by[k] = new List<SessionStats>(); order.Add(k); } by[k].Add(s); }
+        var mins = new Dictionary<string, double>(); foreach (var k in order) mins[k] = Union(by[k]);
+        order.Sort((a, b) => mins[b].CompareTo(mins[a]));
+        if (totHome != null) { totHome.Value = Dur(all); totHome.Sub = "ВСЕГО В ИГРЕ"; totHome.Invalidate(); }
+        if (totHist != null) {
+            var parts = new List<string> { hist.Count + " " + Plural(hist.Count, "сессия", "сессии", "сессий") };
+            if (order.Count > 1) foreach (var k in order) parts.Add(k + " " + Dur(mins[k]));
+            if (SessionHistory.ExtraMinutes > 0) parts.Add((SessionHistory.ExtraLabel.Length > 0 ? SessionHistory.ExtraLabel : "до истории") + " ~" + Dur(SessionHistory.ExtraMinutes));
+            if (hist.Count > 0) parts.Add("с " + since.ToString("d MMM", new CultureInfo("ru-RU")));
+            totHist.Value = Dur(all) + " в игре"; totHist.Sub = string.Join(" · ", parts); totHist.Invalidate();
+        }
+    }
+    static string Dur(double min) { int m = (int)Math.Round(min); if (m < 60) return m + " мин"; int h = m / 60; m %= 60; return h >= 100 || m == 0 ? h + " ч" : h + " ч " + m + " мин"; }
+    static string Plural(int n, string one, string few, string many) { int a = n % 100, b = n % 10; return a >= 11 && a <= 14 ? many : b == 1 ? one : b >= 2 && b <= 4 ? few : many; }
+    public void Snapshot(string dir) {
+        snapshotting = true; Anim.Off = true;
+        var sps = new[] { cVer, cLight, cExpo };
+        for (int k = 0; k < sps.Length; k++) {
+            var dlp = new DropList(sps[k].Items, sps[k].SelectedIndex) { Font = sps[k].Font, Size = new Size(sps[k].Width, DropList.HeightFor(sps[k].Items.Count)) };
+            dlp.Preview(Math.Min(1, sps[k].Items.Count - 1)); dlp.CreateControl();
+            using (var bmp = new Bitmap(dlp.Width, dlp.Height)) { dlp.DrawToBitmap(bmp, new Rectangle(0, 0, dlp.Width, dlp.Height)); bmp.Save(Path.Combine(dir, "launcher-drop" + k + ".png")); }
+            dlp.Dispose();
+        }
+        StartPosition = FormStartPosition.Manual; Location = new Point(-4000, -4000); ShowInTaskbar = false; Show(); Application.DoEvents();
+        int ssi; if (int.TryParse(Environment.GetEnvironmentVariable("KARA_SNAP_SESSION"), out ssi)) ShowSession(ssi);
+        for (int i = 0; i < pages.Count; i++) {
+            ShowPage(i); Application.DoEvents();
+            using (var bmp = new Bitmap(Width, Height)) { DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height)); bmp.Save(Path.Combine(dir, "launcher-page" + i + ".png")); }
+        }
+        Close();
+    }
+
+    void ApplyPreset() {
+        bool was = applying; applying = true;
+        switch (cPreset.SelectedIndex) {
+            case 1: Set(0, 0, 1, 0, 0, 0); break;
+            case 2: Set(0, 1, 1, 1, 0, 0); break;
+            case 3: Set(0, 2, 1, 2, 0, 0); break;
+            case 4: Set(0, 3, 1, 3, 0, 0); break;
+        }
+        applying = was;
+    }
+    void Set(int res, int dlss, int fg, int detail, int light, int shadow) {
+        cRes.SelectedIndex = res; cDlss.SelectedIndex = dlss; cFg.SelectedIndex = fg; cDetail.SelectedIndex = detail; cLight.SelectedIndex = light; cShadow.SelectedIndex = shadow;
+    }
+    DarkSelect[] All() { return new[] { cPreset, cRes, cDlss, cFg, cDetail, cLight, cShadow, cWindow, cFps, cPrompts, cHang, cTaa, cKeep, cRefl, cMouse, cCap, cWait, cRr, cSharp, cExpo, cVib, cVign, cDof, cFlare, cHdr }; }
+    void LoadPrefs() {
+        cPreset.SelectedIndex = 1; ApplyPreset();
+        if (!File.Exists(prefsPath)) return;
+        try {
+            var p = File.ReadAllText(prefsPath).Split(','); var all = All();
+            applying = true;
+            for (int i = 0; i < all.Length && i < p.Length; i++) { int v; if (int.TryParse(p[i], out v) && v < all[i].Items.Count) all[i].SelectedIndex = v; }
+        } catch { }
+        applying = false;
+    }
+    void SavePrefs() { var sb = new List<string>(); foreach (var c in All()) sb.Add(c.SelectedIndex.ToString()); File.WriteAllText(prefsPath, string.Join(",", sb)); }
+
+    public void PlayNow() { Play(); }
+    public void PreloadNow() { Play(true); }
+    void Play(bool preload = false) {
+        try {
+            if (installing) { status.Text = "Идёт установка — подожди немного."; return; }
+            if (!GameOk() && !AskGameDir()) return;
+            if (verDirs.Count == 0 || (!IsBandaid(larpDir) && !IsVodka(larpDir) && !File.Exists(Path.Combine(larpDir, @"bin\larp.exe")))) { OfferInstall(); return; }
+            if (Process.GetProcessesByName("larp").Length + Process.GetProcessesByName("larp-kara").Length + Process.GetProcessesByName("bandaid").Length + Process.GetProcessesByName("vodka").Length > 0) { status.Text = "Игра уже запущена."; return; }
+            bool bd = IsBandaid(larpDir), vd = IsVodka(larpDir); warmDone = false;
+            // Bandaid: the warm button starts it with every listed pipeline made at the start, and closes it when they are (WatchBandaidWarm)
+            string title = Path.Combine(gameDir, "game_scarlett_master.exe");
+            if (!File.Exists(title)) { MessageBox.Show("Не найдена игра: " + title); return; }
+            SavePrefs(); WriteIni();
+            string bin = Path.Combine(larpDir, "bin");
+            string exe = bd ? Path.Combine(bin, "bandaid.exe") : vd ? Path.Combine(bin, "vodka.exe") : Path.Combine(bin, File.Exists(Path.Combine(bin, "larp-kara.exe")) ? "larp-kara.exe" : "larp.exe");
+            if ((bd || vd) && !preload && !BackupSaves(bd ? "Bandaid" : "Vodka")) return;
+            Directory.CreateDirectory(dataDir);
+            var env = new Dictionary<string, string>();
+            env["LARP_CACHE_DIR"] = Path.Combine(larpDir, "cache");
+            env["LARP_DATA_DIR"] = dataDir;
+            env["LARP_FRAME_RATE"] = cCap.SelectedIndex == 1 ? "30" : "60";
+            env["LARP_DLSS_PATH"] = Path.Combine(bin, "dlss");
+            env["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
+            env["LARP_DS_TRIGGERS"] = "1";
+            env["LARP_PROMPTS"] = new[] { "xbox", "playstation", "keys", "auto" }[cPrompts.SelectedIndex];
+            env["LARP_DISPLAY_MODE"] = new[] { "borderless", "fullscreen", "windowed" }[cWindow.SelectedIndex];
+            if (cFps.SelectedIndex == 0) env["LARP_PERF_OVERLAY"] = "1";
+            env["LARP_STACKS_AT_KILL"] = "1";
+            if (cMouse.SelectedIndex == 0) { env["LARP_CONTROLS"] = "pad"; env["LARP_MAP_MOUSE"] = "0"; env["LARP_MOUSE_CAMERA"] = "0"; }
+            env["LARP_AUDIO_LOCK"] = "1"; if (cWait.SelectedIndex == 0) env["LARP_PIPELINE_WAIT_MS"] = "8";
+            if (cHang.SelectedIndex == 0) env["LARP_TITLE_WATCHDOG"] = "0";
+            if (bd) {
+                // Bandaid's own switches as its scripts\launch.ps1 sets them (efa018b), but the overlay and the controls, which are the launcher's
+                foreach (var sw in BDSW.Split(';')) { int eq = sw.IndexOf('='); env[sw.Substring(0, eq)] = sw.Substring(eq + 1); }
+                if (cMouse.SelectedIndex == 1) env["LARP_CONTROLS"] = "mnk";
+                // a new shader: Bandaid draws on without it (the object shows a moment late); "wait" = the draw waits for it, as in Larp
+                if (cWait.SelectedIndex == 1) { env.Remove("LARP_PIPE_SKIP"); env.Remove("LARP_COMPILE_ASYNC"); }
+                if (cRr.SelectedIndex == 1 && cDlss.SelectedIndex < 4) env["LARP_UPSCALER"] = "dlss-rr";
+                if (cVib.SelectedIndex > 0) env["LARP_VIBRANCE"] = new[] { "", "0.15", "0.3" }[cVib.SelectedIndex];
+                if (cVign.SelectedIndex == 1) env["LARP_NO_VIGNETTE"] = "1";
+                if (cDof.SelectedIndex == 1) env["LARP_NO_DOF"] = "1";
+                if (cFlare.SelectedIndex == 1) env["LARP_NO_LENS_FLARE"] = "1";
+                // Larp-kara's switches Bandaid does not have
+                foreach (var no in new[] { "LARP_TITLE_WATCHDOG", "LARP_PIPELINE_WAIT_MS", "LARP_STACKS_AT_KILL", "LARP_MAP_MOUSE", "LARP_MOUSE_CAMERA" }) env.Remove(no);
+                // the warm button: no LARP_WARM, so the start makes every listed pipeline, not only those earlier runs drew with
+                if (preload) env["LARP_WARM"] = "off";  // unset, bandaid.exe puts its own default (used) back
+            }
+            if (vd) {
+                // VODKA as its own launcher starts it by default (launcher/src-tauri/src/process.rs, config.rs), but Series X as the others
+                env["LARP_RT"] = "hardware"; env["LARP_SUBRENDER_WORKERS"] = "8"; env["LARP_LAZY_PIPELINES"] = "0"; env["LARP_ULTRAWIDE"] = "0";
+                env["LARP_STREAMLINE_DIR"] = Path.Combine(bin, "streamline");
+                // VODKA takes the output size only from the environment: its settings.ini line is ignored
+                env["LARP_RESOLUTION"] = cRes.SelectedItem;
+                // the upscaler and frame generation too: the first run has no settings.ini yet
+                if (cDlss.SelectedIndex < 4) { env["LARP_UPSCALER"] = "dlss"; env["LARP_UPSCALER_SCALE"] = new[] { "quality", "balanced", "performance", "ultra performance" }[cDlss.SelectedIndex]; } else env["LARP_UPSCALER"] = "off";
+                env["LARP_FRAME_GENERATION"] = new[] { "off", "2x", "3x", "4x" }[cFg.SelectedIndex]; if (cFg.SelectedIndex > 0) env["LARP_FRAME_GENERATOR"] = "dlss";
+                env["LARP_REFLEX"] = "on";
+                if (cRr.SelectedIndex == 1 && cDlss.SelectedIndex < 4) env["LARP_RR"] = "on";
+                if (cVign.SelectedIndex == 1) env["LARP_VIGNETTE"] = "0";
+                if (cDof.SelectedIndex == 1) env["LARP_DEPTH_OF_FIELD"] = "0";
+            }
+            if (cSharp.SelectedIndex > 0) env["LARP_SHARPENING"] = new[] { "", "0.2", "0.4", "0.6" }[cSharp.SelectedIndex];
+            if (cExpo.SelectedIndex > 0) env["LARP_EXPOSURE"] = new[] { "", "-0.5", "-0.25", "+0.25", "+0.5" }[cExpo.SelectedIndex];
+            if (cHdr.SelectedIndex == 1) env["LARP_HDR"] = "1";
+            // shader-replace-kara with its note beside it (shader-replace-kara.txt): the opaque-ray replacements built for this version
+            string kara = Path.Combine(bin, "shader-replace-kara");
+            bool opq = Directory.Exists(kara) && File.Exists(kara + ".txt");
+            string repl = Path.Combine(bin, "shader-replace");
+            if (cTaa.SelectedIndex == 0) env["LARP_KEEP_GAME_TAA"] = "1";
+            bool k = exe.EndsWith("larp-kara.exe");
+            if (k) env["LARP_RT_LOG_VIEWS"] = "1";
+            int li = cLight.SelectedIndex;
+            // Bandaid: the #3813 opaque rays are built into its shader-replace; sky light / no RT = the RT light and distant shadow programs skipped
+            if (bd || vd) { env["LARP_SHADER_REPLACE"] = repl; if (li == 3) env["LARP_D3D12_DRED"] = "1"; else if (li == 1 || li == 2) env["LARP_SKIP_PIPELINES"] = SIX + "," + DIST; }
+            else if ((li == 0 || li == 3) && k && opq) { env["LARP_SHADER_REPLACE"] = kara; if (li == 3) env["LARP_D3D12_DRED"] = "1"; }
+            else if (li == 2 && k) { env["LARP_SHADER_REPLACE"] = repl; env["LARP_HOST_RT"] = "0"; }
+            else if (k) { env["LARP_SHADER_REPLACE"] = repl; env["LARP_RT_EMPTY_FOR"] = SIX + "," + DIST; if (li == 3) env["LARP_D3D12_DRED"] = "1"; }
+            else { env["LARP_SHADER_REPLACE"] = Path.Combine(bin, "shader-replace"); env["LARP_SKIP_PIPELINES"] = SIX; }
+            string logs = Path.Combine(larpDir, "logs"); Directory.CreateDirectory(logs);
+            string log = Path.Combine(logs, preload ? "preload.log" : "play.log");
+            if (!preload) RotatePlayLog(logs, log);
+            if (!preload) try { File.WriteAllText(Path.Combine(logs, "play.kara.txt"), "light=" + li + " cap=" + env["LARP_FRAME_RATE"] + (env.ContainsKey("LARP_UPSCALER") || env.ContainsKey("LARP_RR") ? " rr=1" : "")); } catch { }
+            if (preload) { env["LARP_PRELOAD"] = "1"; env.Remove("LARP_TITLE_WATCHDOG"); }
+            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                "/d /c \"\"" + exe + "\" run \"" + title + "\" --execute -- -skipToIIS > \"" + log + "\" 2>&1\"");
+            psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.WorkingDirectory = larpDir;
+            foreach (System.Collections.DictionaryEntry de in Environment.GetEnvironmentVariables()) { string key = (string)de.Key; if (key.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase)) psi.EnvironmentVariables.Remove(key); }
+            foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value;
+            var proc = Process.Start(psi);
+            if (bd && preload) WatchBandaidWarm(log);
+            status.Text = preload ? "Прогрев идёт: окно игры закроется само, когда всё соберётся." : bd ? "Bandaid запущен, копия сейвов — в Saves\\Bandaid-auto. Приятной игры!" : vd ? "VODKA запущен, копия сейвов — в Saves\\Vodka-auto. Приятной игры!" : "Игра запущена. Приятной игры!";
+            play.Enabled = false; warm.Enabled = false; play.Invalidate(); warm.Invalidate();
+            WindowState = FormWindowState.Minimized;
+            proc.EnableRaisingEvents = true;
+            proc.Exited += (s, e) => BeginInvoke((Action)(() => {
+                WindowState = FormWindowState.Normal; play.Enabled = true; warm.Enabled = true; play.Invalidate(); warm.Invalidate();
+                status.Text = preload ? (proc.ExitCode == 0 || warmDone ? "Прогрев готов — можно играть!" : "Прогрев прерван (код " + proc.ExitCode + "), лог logs\\preload.log") : (proc.ExitCode == 0 ? "Игра закрыта." : "Игра завершилась с кодом " + proc.ExitCode + " — лог в logs\\play.log");
+                RefreshSession();
+            }));
+        } catch (Exception ex) { MessageBox.Show(ex.Message, "Ошибка запуска"); }
+    }
+    // Bandaid's save code is older than Larp 1.3.0's: a zip of the shared data (saves + settings) before each of its runs, the last 10 kept
+    bool BackupSaves(string tag) {
+        try {
+            if (!Directory.Exists(dataDir) || Directory.GetFileSystemEntries(dataDir).Length == 0) return true;
+            string dir = Path.Combine(Path.Combine(legacy ? Path.GetDirectoryName(homeDir) : homeDir, "Saves"), tag + "-auto"); Directory.CreateDirectory(dir);
+            string zip = Path.Combine(dir, Path.GetFileName(dataDir) + " " + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".zip");
+            System.IO.Compression.ZipFile.CreateFromDirectory(dataDir, zip, System.IO.Compression.CompressionLevel.Optimal, true);
+            var old = new DirectoryInfo(dir).GetFiles("*.zip"); Array.Sort(old, (a, b) => b.LastWriteTime.CompareTo(a.LastWriteTime));
+            for (int i = 10; i < old.Length; i++) old[i].Delete();
+            return true;
+        } catch (Exception ex) {
+            return MessageBox.Show("Не получилось сохранить копию сейвов перед запуском " + tag + ":\n" + ex.Message + "\n\nЗапустить всё равно?", "Kara Launcher", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+        }
+    }
+    bool warmDone;
+    // Bandaid's warm run does not end by itself: 30 s after the log says every queued pipeline is made (its blobs written by then), the game is closed
+    void WatchBandaidWarm(string log) {
+        DateTime? doneAt = null;
+        var tm = new Timer { Interval = 2000 };
+        tm.Tick += (s, e) => {
+            var ps = Process.GetProcessesByName("bandaid");
+            if (ps.Length == 0) { tm.Stop(); tm.Dispose(); return; }
+            if (doneAt == null) {
+                try {
+                    using (var fs = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+                        if (fs.Length > 65536) fs.Seek(-65536, SeekOrigin.End);
+                        if (new StreamReader(fs).ReadToEnd().IndexOf("every queued one is made", StringComparison.Ordinal) >= 0) doneAt = DateTime.Now;
+                    }
+                } catch { }
+                if (doneAt != null) status.Text = "Прогрев: всё собрано, дописываю кэш и закрываю игру…";
+            } else if ((DateTime.Now - doneAt.Value).TotalSeconds >= 30) {
+                warmDone = true;
+                foreach (var p in ps) { try { p.Kill(); } catch { } }
+                tm.Stop(); tm.Dispose();
+            }
+        };
+        tm.Start();
+    }
+    static void RotatePlayLog(string logs, string log) {
+        try {
+            string side = Path.Combine(logs, "play.kara.txt");
+            if (!File.Exists(log) || new FileInfo(log).Length == 0) { if (File.Exists(side)) File.Delete(side); return; }
+            string stamp = "play-" + File.GetLastWriteTime(log).ToString("yyyyMMdd-HHmmss");
+            File.Move(log, Path.Combine(logs, stamp + ".log"));
+            if (File.Exists(side)) File.Move(side, Path.Combine(logs, stamp + ".kara.txt"));
+            // the history keeps every session (kara-sessions.txt); the logs themselves: the last 20
+            var old = new DirectoryInfo(logs).GetFiles("play-*.log");
+            Array.Sort(old, (a, b) => b.LastWriteTime.CompareTo(a.LastWriteTime));
+            for (int i = 20; i < old.Length; i++) { string sc = Path.Combine(logs, Path.GetFileNameWithoutExtension(old[i].Name) + ".kara.txt"); old[i].Delete(); if (File.Exists(sc)) File.Delete(sc); }
+        } catch { }
+    }
+    // ---- the first run: the game's folder, the card, installing VODKA ----
+    public bool AutoInstall;  // --install: no question before installing VODKA
+    static string gpuName = "GPU"; static bool gpuNvidia;
+    static void DetectGpu() {
+        try {
+            using (var q = new System.Management.ManagementObjectSearcher("SELECT Name FROM Win32_VideoController")) {
+                string best = null;
+                foreach (System.Management.ManagementObject o in q.Get()) {
+                    string n = Convert.ToString(o["Name"]);
+                    if (string.IsNullOrEmpty(n) || Regex.IsMatch(n, "Virtual|Basic|Parsec|Remote|Meta|Indirect", RegexOptions.IgnoreCase)) continue;
+                    bool nv = n.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (nv && !gpuNvidia) { gpuNvidia = true; best = n; } else if (best == null) best = n;
+                }
+                if (best != null) gpuName = Regex.Replace(best, @"^(NVIDIA\s+(GeForce\s+)?|AMD\s+|Intel\(R\)\s+)", "", RegexOptions.IgnoreCase).Trim();
+            }
+        } catch { }
+    }
+    // snapshots draw off screen and never take the focus from what the user is doing
+    protected override bool ShowWithoutActivation { get { return snapshotting; } }
+    bool GameOk() { return !string.IsNullOrEmpty(gameDir) && File.Exists(Path.Combine(gameDir, "game_scarlett_master.exe")); }
+    void UpdateGameLabel() {
+        if (gameLbl == null) return;
+        gameLbl.Text = (GameOk() ? "Папка игры: " + gameDir : "Папка игры не выбрана: нажми «Папка игры…» и укажи папку дампа, где лежит game_scarlett_master.exe.")
+            + "\nСейвы: " + dataDir + "   ·   Видеокарта: " + gpuName;
+    }
+    bool AskGameDir() {
+        using (var dlg = new FolderBrowserDialog { Description = "Папка с дампом игры — та, где лежит game_scarlett_master.exe", ShowNewFolderButton = false }) {
+            if (GameOk()) dlg.SelectedPath = gameDir;
+            while (dlg.ShowDialog(this) == DialogResult.OK) {
+                string p = dlg.SelectedPath;
+                if (File.Exists(Path.Combine(p, "game_scarlett_master.exe"))) {
+                    gameDir = p; try { File.WriteAllText(Path.Combine(homeDir, "game-dir.txt"), p); } catch { }
+                    UpdateGameLabel(); status.Text = "Папка игры: " + p; return true;
+                }
+                MessageBox.Show(this, "В этой папке нет game_scarlett_master.exe.\n\nУкажи корневую папку дампа игры.", "Kara Launcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        return false;
+    }
+    protected override void OnShown(EventArgs e) {
+        base.OnShown(e);
+        if (snapshotting) return;
+        BeginInvoke((Action)(() => {
+            if (!GameOk()) { status.Text = "Сначала укажи папку с игрой."; if (!AskGameDir()) { status.Text = "Папка игры не выбрана: Сборка → «Папка игры…»."; return; } }
+            if (verDirs.Count == 0) { if (AutoInstall) InstallVodka(); else OfferInstall(); }
+            CheckLauncherUpdate();
+        }));
+    }
+    void OfferInstall() {
+        if (installing) return;
+        string q = gpuNvidia
+            ? "Сборка ещё не установлена.\n\nСкачать VODKA " + VodkaVer + " (официальный релиз skuza-oss/vodka) с RT-фиксом Kara для NVIDIA?\nЭто около 250 МБ и пара минут."
+            : "Сборка ещё не установлена.\n\nVODKA работает только на видеокартах NVIDIA, а здесь найдена «" + gpuName + "». Всё равно скачать VODKA " + VodkaVer + "?";
+        if (MessageBox.Show(this, q, "Kara Launcher", MessageBoxButtons.YesNo, gpuNvidia ? MessageBoxIcon.Question : MessageBoxIcon.Warning) == DialogResult.Yes) InstallVodka();
+        else status.Text = "Сборку можно поставить потом: Сборка → «Установить VODKA».";
+    }
+    bool headless;
+    void Say(string t) {
+        if (headless) { try { File.AppendAllText(Path.Combine(homeDir, "install-cli.log"), DateTime.Now.ToString("HH:mm:ss ") + t + "\r\n", new UTF8Encoding(false)); } catch { } return; }
+        try { BeginInvoke((Action)(() => { status.Text = t; })); } catch { }
+    }
+    // --install-only: the install without the window (a script, a test); the exit code says how it went
+    public int InstallHeadless() {
+        headless = true;
+        try { string d = DoInstallVodka(); Say("OK " + d + (gpuNvidia ? " (RT fix applied)" : " (no RT fix: not NVIDIA)")); return 0; }
+        catch (Exception ex) { Say("FAIL " + ex.Message); return 1; }
+    }
+    void InstallVodka() {
+        if (installing) return;
+        if (Process.GetProcessesByName("vodka").Length > 0) { status.Text = "Сначала закрой игру."; return; }
+        installing = true; play.Enabled = false; warm.Enabled = false; installBtn.Enabled = false; play.Invalidate(); warm.Invalidate(); installBtn.Invalidate();
+        ShowPage(0);
+        var th = new System.Threading.Thread(() => {
+            string dir = null, err = null;
+            try { dir = DoInstallVodka(); } catch (Exception ex) { err = ex.Message; }
+            try { BeginInvoke((Action)(() => InstallDone(dir, err))); } catch { }
+        });
+        th.IsBackground = true; th.Start();
+    }    string DoInstallVodka() {
+        ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;  // TLS 1.2
+        string builds = Path.Combine(homeDir, "builds"), dl = Path.Combine(homeDir, "downloads");
+        Directory.CreateDirectory(builds); Directory.CreateDirectory(dl);
+        string zip = Path.Combine(dl, "vodka-win64-" + VodkaVer + ".zip");
+        Fetch(VodkaZipUrl, zip, VodkaZipSha, "VODKA " + VodkaVer);
+        string dir = Path.Combine(builds, "VODKA-" + VodkaVer), tmp = dir + ".part", bin = Path.Combine(tmp, "bin");
+        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+        Say("Распаковываю VODKA " + VodkaVer + "…");
+        ZipFile.ExtractToDirectory(zip, bin);
+        if (!File.Exists(Path.Combine(bin, "vodka.exe"))) throw new Exception("в архиве VODKA нет vodka.exe");
+        Say("Ставлю D3D12, DLSS, Streamline, FSR и SDL3 (скрипт VODKA, 1–3 минуты)…");
+        RunRuntimes(bin, Path.Combine(tmp, "install.log"));
+        bool fixedRt = false;
+        if (gpuNvidia) { Say("Накладываю RT-фикс Kara…"); ApplyRtFix(bin, dl); fixedRt = true; }
+        File.WriteAllLines(Path.Combine(tmp, "BUILD.txt"), new[] {
+            "VODKA " + VodkaVer + " — официальный релиз skuza-oss/vodka, SHA-256 архива сверен",
+            fixedRt ? "•  + RT-фикс Kara: 11 шейдеров света и теней с непрозрачными лучами (larpcity/larp #3813); оригиналы в bin\\shader-replace-orig" : "•  RT-фикс Kara не наложен (видеокарта не NVIDIA)",
+            "•  D3D12 Agility, DLSS, Streamline, FSR, SDL3 — скриптом VODKA get-runtimes.ps1, с проверкой сумм",
+            "•  Установлено Kara Launcher " + LauncherVersion + " " + DateTime.Now.ToString("dd.MM.yyyy HH:mm"),
+            "•  Только NVIDIA. Генерация кадров DLSS — через Streamline" }, new UTF8Encoding(true));
+        if (Directory.Exists(dir)) {
+            string cache = Path.Combine(dir, "cache"); if (Directory.Exists(cache)) Directory.Move(cache, Path.Combine(tmp, "cache"));
+            string logs = Path.Combine(dir, "logs"); if (Directory.Exists(logs)) Directory.Move(logs, Path.Combine(tmp, "logs"));
+            Directory.Delete(dir, true);
+        }
+        Directory.Move(tmp, dir);
+        return dir;
+    }
+    void Fetch(string url, string path, string sha, string label) {
+        if (File.Exists(path) && Sha256(path) == sha) return;
+        string part = path + ".part";
+        var req = (HttpWebRequest)WebRequest.Create(url);
+        req.UserAgent = "KaraLauncher/" + LauncherVersion; req.AllowAutoRedirect = true; req.Timeout = 30000; req.ReadWriteTimeout = 60000;
+        using (var resp = (HttpWebResponse)req.GetResponse())
+        using (var src = resp.GetResponseStream())
+        using (var dst = File.Create(part)) {
+            long total = resp.ContentLength, got = 0; var buf = new byte[1 << 16]; int n; DateTime last = DateTime.MinValue;
+            while ((n = src.Read(buf, 0, buf.Length)) > 0) {
+                dst.Write(buf, 0, n); got += n;
+                if ((DateTime.Now - last).TotalMilliseconds > 250) { last = DateTime.Now; Say("Скачиваю " + label + "… " + Mb(got) + (total > 0 ? " из " + Mb(total) : "") + " МБ"); }
+            }
+        }
+        string h = Sha256(part);
+        if (h != sha) { try { File.Delete(part); } catch { } throw new Exception(label + ": контрольная сумма не совпала (" + h.Substring(0, 12) + "…), файл удалён"); }
+        if (File.Exists(path)) File.Delete(path);
+        File.Move(part, path);
+    }
+    static string Sha256(string f) { using (var st = File.OpenRead(f)) using (var h = SHA256.Create()) return BitConverter.ToString(h.ComputeHash(st)).Replace("-", "").ToLowerInvariant(); }
+    static string Mb(long b) { return (b / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture); }
+    void RunRuntimes(string bin, string log) {
+        string script = Path.Combine(bin, @"scripts\get-runtimes.ps1");
+        if (!File.Exists(script)) throw new Exception("в архиве VODKA нет scripts\\get-runtimes.ps1");
+        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+            "-NoProfile -ExecutionPolicy Bypass -Command \"& '" + script.Replace("'", "''") + "' -Destination '" + bin.Replace("'", "''") + "' -Components D3D12,DLSS,DLSSRR,Streamline,FSR,SDL3\"");
+        psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
+        var sb = new StringBuilder();
+        using (var p = new Process { StartInfo = psi }) {
+            DataReceivedEventHandler add = (s, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
+            p.OutputDataReceived += add; p.ErrorDataReceived += add;
+            p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine(); p.WaitForExit();
+            lock (sb) File.WriteAllText(log, sb.ToString(), new UTF8Encoding(true));
+            if (p.ExitCode != 0) throw new Exception("скрипт VODKA get-runtimes.ps1 завершился с кодом " + p.ExitCode + ", подробности: " + log);
+        }
+        foreach (var need in new[] { @"D3D12\D3D12Core.dll", @"dlss\nvngx_dlss.dll", @"streamline\sl.interposer.dll", @"fsr\amd_fidelityfx_loader_dx12.dll" })
+            if (!File.Exists(Path.Combine(bin, need))) throw new Exception("после скрипта VODKA нет " + need + ", подробности: " + log);
+    }    void ApplyRtFix(string bin, string dl) {
+        string zip = Path.Combine(dl, "kara-rtfix-vodka-" + VodkaVer + ".zip");
+        Fetch(RtfixUrl, zip, RtfixSha, "RT-фикс Kara");
+        string sr = Path.Combine(bin, "shader-replace"), orig = Path.Combine(bin, "shader-replace-orig");
+        Directory.CreateDirectory(orig);
+        int n = 0;
+        using (var a = ZipFile.OpenRead(zip))
+            foreach (var en in a.Entries) {
+                if (!Regex.IsMatch(en.Name, @"^[0-9a-f]{16}\.compute\.dxil$")) continue;
+                string to = Path.Combine(sr, en.Name);
+                if (!File.Exists(to)) throw new Exception("RT-фикс: в этом VODKA нет " + en.Name);
+                File.Copy(to, Path.Combine(orig, en.Name), true);
+                en.ExtractToFile(to, true); n++;
+            }
+        if (n != 11) throw new Exception("RT-фикс: в архиве " + n + " шейдеров вместо 11");
+    }
+    void InstallDone(string dir, string err) {
+        installing = false; play.Enabled = true; warm.Enabled = true; installBtn.Enabled = true; play.Invalidate(); warm.Invalidate(); installBtn.Invalidate();
+        if (err != null) {
+            status.Text = "Установка не удалась: " + err;
+            MessageBox.Show(this, "Установка VODKA не удалась:\n\n" + err + "\n\nМожно попробовать ещё раз: Сборка → «Установить VODKA».", "Kara Launcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+        FindVersions();
+        cVer.Items.Clear(); foreach (var d in verDirs) cVer.Items.Add(VerLabel(d));
+        int at = verDirs.FindIndex(x => string.Equals(x, dir, StringComparison.OrdinalIgnoreCase));
+        if (verDirs.Count > 0) SwitchVersion(verDirs[Math.Max(0, at)]);
+        if (at >= 0 && cVer.SelectedIndex != at) cVer.SelectedIndex = at;
+        cVer.Invalidate();
+        status.Text = "VODKA " + VodkaVer + " установлен" + (gpuNvidia ? " с RT-фиксом Kara" : "") + ". Жми «Играть»: первый запуск собирает шейдеры 5–10 минут.";
+    }
+    void CheckLauncherUpdate() {
+        var th = new System.Threading.Thread(() => {
+            try {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+                var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/" + Repo + "/releases/latest");
+                req.UserAgent = "KaraLauncher/" + LauncherVersion; req.Timeout = 15000;
+                string body; using (var resp = req.GetResponse()) using (var rd = new StreamReader(resp.GetResponseStream())) body = rd.ReadToEnd();
+                var m = Regex.Match(body, "\"tag_name\"\\s*:\\s*\"v?([0-9.]+)\"");
+                Version have = new Version(LauncherVersion), got;
+                if (m.Success && Version.TryParse(m.Groups[1].Value, out got) && got > have) Say("Есть новая версия лончера: " + m.Groups[1].Value + " — github.com/" + Repo + "/releases");
+            } catch { }
+        });
+        th.IsBackground = true; th.Start();
+    }    void WriteIni() {
+        if (!File.Exists(iniPath)) return;
+        var v = new Dictionary<string, string>();
+        v["resolution"] = cRes.SelectedItem;
+        string[] dl = { "quality", "balanced", "performance", "ultra performance", "default" };
+        if (cDlss.SelectedIndex < 4) { v["upscaler"] = "dlss"; v["upscaler_mode"] = dl[cDlss.SelectedIndex]; } else { v["upscaler"] = "off"; v["upscaler_mode"] = "default"; }
+        switch (cFg.SelectedIndex) {
+            case 0: v["frame_generation"] = "off"; break;
+            case 1: v["frame_generation"] = "2x"; v["frame_generator"] = "dlss"; break;
+            case 2: v["frame_generation"] = "3x"; v["frame_generator"] = "mvfg"; break;
+            case 3: v["frame_generation"] = "4x"; v["frame_generator"] = "mvfg"; break;
+        }
+        v["reflex"] = "on";
+        v["gamma"] = new[] { "default", "18", "21", "24" }[cShadow.SelectedIndex];
+        string[] keys = { "lod_scale", "grass_lod", "small_cull_threshold", "tree_quality", "tree_tessellation_enabled", "volumetrics_quality", "volumetrics_lighting_quality",
+            "directional_shadow_quality", "local_shadow_quality", "shadow_grass_shadows", "shadow_soft_shadows", "shadow_particle_shadows", "shadow_long_shadows",
+            "particle_quality", "water_quality", "reflection_quality", "vehicle_hd_count", "vehicle_lod_bias", "decal_quality" };
+        foreach (var key in keys) v[key] = "default";
+        int d = cDetail.SelectedIndex;
+        if (d >= 1) { v["lod_scale"] = "0.75"; v["grass_lod"] = "0.75"; v["small_cull_threshold"] = "1"; v["tree_quality"] = "medium"; v["volumetrics_quality"] = "medium"; v["volumetrics_lighting_quality"] = "medium";
+            v["directional_shadow_quality"] = "medium"; v["local_shadow_quality"] = "medium"; v["shadow_grass_shadows"] = "medium"; v["particle_quality"] = "medium"; }
+        if (d >= 2) { v["lod_scale"] = "0.5"; v["grass_lod"] = "0.5"; v["small_cull_threshold"] = "2"; v["tree_quality"] = "low"; v["tree_tessellation_enabled"] = "off"; v["volumetrics_quality"] = "low";
+            v["volumetrics_lighting_quality"] = "low"; v["directional_shadow_quality"] = "low"; v["local_shadow_quality"] = "low"; v["shadow_grass_shadows"] = "low"; v["shadow_soft_shadows"] = "low";
+            v["shadow_particle_shadows"] = "off"; v["particle_quality"] = "low"; v["water_quality"] = "low"; v["reflection_quality"] = "low"; v["vehicle_hd_count"] = "2"; v["vehicle_lod_bias"] = "0.5"; }
+        if (d >= 3) { v["lod_scale"] = "0.25"; v["grass_lod"] = "0.25"; v["small_cull_threshold"] = "4"; v["shadow_long_shadows"] = "off"; v["vehicle_hd_count"] = "1"; v["vehicle_lod_bias"] = "1"; v["decal_quality"] = "low"; }
+        if (cRefl.SelectedIndex == 1) v["reflection_quality"] = "low"; else if (cRefl.SelectedIndex == 2) v["reflection_quality"] = "medium";
+        string text = File.ReadAllText(iniPath);
+        foreach (var kv in v) text = Regex.Replace(text, "(?m)^" + Regex.Escape(kv.Key) + @"[ \t]*=[^\r\n]*", kv.Key + " = " + kv.Value);
+        File.WriteAllText(iniPath, text, new UTF8Encoding(false));
+    }
+}
