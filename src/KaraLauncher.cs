@@ -21,14 +21,26 @@ static class App {
         using (var dg = Graphics.FromHwnd(IntPtr.Zero)) UI.S = Math.Max(1f, dg.DpiX / 96f);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        System.Threading.Mutex one = null;
+        if (Array.IndexOf(a, "--snapshot") < 0) {
+            uint h = 2166136261; foreach (char ch in Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\').ToLowerInvariant()) { h ^= ch; h *= 16777619; }
+            one = new System.Threading.Mutex(false, "Local\\KaraLauncher-" + h.ToString("x8"));
+            bool mine;
+            try { mine = one.WaitOne(Array.IndexOf(a, "--updated") >= 0 ? 20000 : 0); } catch (System.Threading.AbandonedMutexException) { mine = true; }
+            if (!mine && Array.IndexOf(a, "--install-only") >= 0) { Environment.ExitCode = 3; return; }  // another launcher has this folder
+            if (!mine) { MessageBox.Show("Kara Launcher уже открыт: переключись на его окно.", "Kara Launcher", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        }
         var f = new MainForm();
         int si = Array.IndexOf(a, "--snapshot");
         if (si >= 0 && si + 1 < a.Length) { f.Snapshot(a[si + 1]); return; }
-        if (Array.IndexOf(a, "--install-only") >= 0) { Environment.ExitCode = f.InstallHeadless(Array.IndexOf(a, "bandaid") >= 0 ? "bandaid" : "vodka"); return; }
+        if (Array.IndexOf(a, "--install-only") >= 0) { Environment.ExitCode = f.InstallHeadless(Array.IndexOf(a, "bandaid") >= 0 ? "bandaid" : "vodka"); GC.KeepAlive(one); return; }
         if (Array.IndexOf(a, "--install") >= 0) f.AutoInstall = true;
+        int up = Array.IndexOf(a, "--updated"); if (up >= 0 && up + 1 < a.Length) f.UpdatedFrom = a[up + 1];
+        if (Array.IndexOf(a, "--update") >= 0) f.AutoUpdate = true;
         if (Array.IndexOf(a, "--play") >= 0) f.Shown += (s, e) => f.PlayNow();
         if (Array.IndexOf(a, "--preload") >= 0) f.Shown += (s, e) => f.PreloadNow();
         Application.Run(f);
+        GC.KeepAlive(one);
     }
 }
 
@@ -848,7 +860,7 @@ class MainForm : Form {
     // RTDistantShadowTrace* (32_Tiled, TemporalUpsample4X32_Tiled, LeakPlug32_Tiled, LeakPlugTemporalUpsample4X32_Tiled): hung the 4080 in heavy/open spots (DRED 2026-12-06)
     const string DIST = "a1b20bc47e3c9597,17829ac71aab4e8d,e8c962358d862e3f,afeea48bbb9913ad";
     const int SB = 76, TB = 44;
-    public const string LauncherVersion = "1.1.1";
+    public const string LauncherVersion = "1.2.0";
     const string Repo = "alexander-zolkin/kara-launcher";
     // the VODKA release the launcher installs, and Kara's RT fix built from its sources (rtfix/vodka-0.6.3 in the repository)
     const string VodkaVer = "0.6.3";
@@ -892,7 +904,7 @@ class MainForm : Form {
 
         var side = new Sidebar { Location = new Point(0, 0), Size = new Size(SB, 720) };
         Controls.Add(side);
-        string[][] nav = { new[] { "\uE80F", "Главная" }, new[] { "\uE7F4", "Графика" }, new[] { "\uE706", "Свет и RT" }, new[] { "\uE790", "Картинка" }, new[] { "\uE7FC", "Игра" }, new[] { "\uE946", "Сборка" }, new[] { "\uE81C", "История" } };
+        string[][] nav = { new[] { "\uE80F", "Главная" }, new[] { "\uE7F4", "Графика" }, new[] { "\uE706", "Свет и RT" }, new[] { "\uE790", "Картинка" }, new[] { "\uE7FC", "Игра" }, new[] { "\uE946", "Сборка" }, new[] { "\uE81C", "История" }, new[] { "\uE765", "Управление" } };
         for (int i = 0; i < nav.Length; i++) { int idx = i; var n = new NavItem(nav[i][0], nav[i][1]) { Location = new Point(6, 84 + i * 66) }; n.Click += (s, e) => ShowPage(idx); navs.Add(n); side.Controls.Add(n); }
         var logsBtn = new NavItem("\uE8B7", "Логи") { Location = new Point(6, 720 - 76) };
         logsBtn.Click += (s, e) => { Directory.CreateDirectory(Path.Combine(larpDir, "logs")); Process.Start("explorer.exe", Path.Combine(larpDir, "logs")); };
@@ -906,7 +918,7 @@ class MainForm : Form {
         cap.MouseDown += Drag; Controls.Add(cap);
         MouseDown += Drag;
 
-        for (int i = 0; i < 7; i++) { var p = new Page { Location = new Point(SB, TB), Size = new Size(1120 - SB, 720 - TB), Visible = false }; pages.Add(p); Controls.Add(p); }
+        for (int i = 0; i < 8; i++) { var p = new Page { Location = new Point(SB, TB), Size = new Size(1120 - SB, 720 - TB), Visible = false }; pages.Add(p); Controls.Add(p); }
 
         cPreset = new DarkSelect(new[] { "Свой", "Качество", "Баланс", "Производительность", "Максимум FPS" });
         cRes = new DarkSelect(new[] { "2560x1440", "3840x2160", "1920x1080" });
@@ -934,6 +946,10 @@ class MainForm : Form {
         cFlare = new DarkSelect(new[] { "Вкл (как в игре)", "Выкл" });
         cHdr = new DarkSelect(new[] { "Выкл", "Вкл (HDR10)" });
         cConsole = new DarkSelect(new[] { "Xbox Series X (10+ ГБ)", "Xbox Series S (6–8 ГБ)" });
+        cInput = new DarkSelect(new[] { "Только геймпад", "Клавиатура и мышь (и геймпад)" });
+        cSens = new DarkSelect(new[] { "0.5×", "0.75×", "1× (по умолчанию)", "1.25×", "1.5×", "2×", "3×" });
+        cInvY = new DarkSelect(new[] { "Выкл", "Вкл" });
+        cKbDrive = new DarkSelect(new[] { "Вкл", "Выкл" });
 
         var home = pages[0];
         hero = new Hero { Location = new Point(24, 0), Size = new Size(996, 330), Version = ver };
@@ -942,7 +958,7 @@ class MainForm : Form {
         play.Click += (s, e) => Play(); home.Controls.Add(play);
         warm = new GlowButton { Text = "Прогреть шейдеры", Glyph = "\uE945", Primary = false, Font = UI.F(10.5f, FontStyle.Bold), Sub = "после обновления Larp", Location = new Point(340, 350), Size = new Size(216, 70) };
         warm.Click += (s, e) => Play(true); home.Controls.Add(warm);
-        status = new Label { Text = "Готово к запуску.", Font = UI.LF(9f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = false, Size = new Size(540, 22), Location = new Point(26, 432) };
+        status = new Label { Text = "Готово к запуску.", Font = UI.LF(9f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = false, Size = new Size(540, 38), Location = new Point(26, 432) };
         home.Controls.Add(status);
         home.Controls.Add(new Label { Text = "ПРОФИЛЬ", Font = UI.LF(8f, FontStyle.Bold), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = true, Location = new Point(26, 470) });
         seg = new Segmented(new[] { "Качество", "Баланс", "Произв.", "Макс FPS", "Свой" }) { Location = new Point(24, 494), Size = new Size(532, 44) };
@@ -959,6 +975,8 @@ class MainForm : Form {
         cVer.SelectedIndexChanged += (s, e) => { if (cVer.SelectedIndex < verDirs.Count) SwitchVersion(verDirs[cVer.SelectedIndex]); };
         if (verDirs.Count == 0) cVer.Items.Add("— сборка не установлена —");
         home.Controls.Add(cVer);
+        updBtn = new GlowButton { Text = "Обновить лончер", Glyph = "\uE895", Primary = false, Font = UI.F(10f, FontStyle.Bold), Sub = "", Location = new Point(588, 606), Size = new Size(432, 52), BackColor = UI.Bg, Visible = false };
+        updBtn.Click += (s, e) => SelfUpdate(); home.Controls.Add(updBtn);
         home.Controls.Add(new Label { Text = "Сейвы общие для всех версий: " + Path.GetFileName(dataDir == Path.Combine(homeDir, "data") ? homeDir + "\\data" : dataDir), Font = UI.LF(9f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = true, Location = new Point(590, 624) });
 
         var gp = pages[1]; gp.Header("Графика", "Разрешение, DLSS и детали заметно влияют на FPS в Bandaid и VODKA; в Larp почти нет — там упор в процессор.");
@@ -983,7 +1001,7 @@ class MainForm : Form {
 
         var gm = pages[4]; gm.Header("Игра", "Подсказки, оверлей и поведение при зависании.");
         SettingCard(gm, 24, 82, "FPS на экране", "Оверлей Larp (F9)", cFps); SettingCard(gm, 534, 82, "Подсказки кнопок", "Какие иконки показывать", cPrompts);
-        SettingCard(gm, 24, 182, "Если игра замрёт", "Сторожевой таймер игры", cHang); SettingCard(gm, 534, 182, "Лимит кадров", "Ровнее кадры — меньше рывков", cCap); SettingCard(gm, 534, 282, "Новый шейдер в игре", "Рывок или объект чуть позже", cWait); SettingCard(gm, 24, 282, "Мышь", "В игре и на карте", cMouse);
+        SettingCard(gm, 24, 182, "Если игра замрёт", "Сторожевой таймер игры", cHang); SettingCard(gm, 534, 182, "Лимит кадров", "Ровнее кадры — меньше рывков", cCap); SettingCard(gm, 24, 282, "Новый шейдер в игре", "Рывок или объект чуть позже", cWait);
 
         var ab = pages[5]; ab.Header("Сборка", "Kara Launcher " + LauncherVersion + " ставит официальные VODKA и Bandaid и накладывает на NVIDIA RT-фикс Kara. Сборка выбирается на главной.");
         ab.Controls.Add(new Card { Location = new Point(24, 82), Size = new Size(486, 236), Title = "Что делает лончер",
@@ -1004,6 +1022,7 @@ class MainForm : Form {
         gameLbl = new Label { Font = UI.LF(9f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = false, Size = new Size(730, 48), Location = new Point(290, 408) };
         ab.Controls.Add(gameLbl); UpdateGameLabel();
 
+        BuildControlsPage(pages[7]);
         var hp = pages[6]; hp.Header("История", "Все запуски по логам: время в игре и FPS. Клик по строке, ↑↓ или ‹ › — выбрать сессию.");
         hp.Controls[hp.Controls.Count - 1].Width = 500; totHist = new TotalBadge { Big = true, Location = new Point(540, 0), Size = new Size(480, 64) }; hp.Controls.Add(totHist); totHist.BringToFront();
         histCard = new SessionCard { Wide = true, Location = new Point(24, 82), Size = new Size(996, 200) };
@@ -1015,7 +1034,9 @@ class MainForm : Form {
         foreach (var c in new[] { cRes, cDlss, cFg, cDetail, cLight, cShadow }) c.SelectedIndexChanged += (s, e) => { if (!applying && cPreset.SelectedIndex != 0) { applying = true; cPreset.SelectedIndex = 0; applying = false; SyncSeg(); } UpdateChips(); };
         foreach (var c in new[] { cTaa, cWindow, cFps, cPrompts, cHang, cKeep, cRefl, cMouse, cCap, cWait, cRr, cSharp, cExpo, cVib, cVign, cDof, cFlare, cHdr, cConsole }) c.SelectedIndexChanged += (s, e) => UpdateChips();
         LoadPrefs(); SyncSeg(); UpdateChips(); UpdatePicNote(); RefreshSession();
+        ctlReady = true; BuildBindRows();  // the page shows the build file's mouse settings, and writes its changes from now on
         if (UI.S != 1f) Scale(new SizeF(UI.S, UI.S));
+        scaledUp = true;
         ShowPage(0);
     }
     protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ClassStyle |= 0x20000; return cp; } }
@@ -1038,6 +1059,7 @@ class MainForm : Form {
                 if (!Directory.Exists(root)) continue;
                 foreach (var d in Directory.GetDirectories(root)) {
                     string n = Path.GetFileName(d), full = d.TrimEnd('\\');
+                    if (n.EndsWith(".part", StringComparison.OrdinalIgnoreCase) || n.EndsWith(".unzip", StringComparison.OrdinalIgnoreCase) || n.IndexOf(".old", StringComparison.OrdinalIgnoreCase) >= 0) continue;
                     bool ok = (n.StartsWith("Larp-v", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(d, @"bin\larp.exe")))
                         || (n.StartsWith("Bandaid", StringComparison.OrdinalIgnoreCase) && IsBandaid(d))
                         || (n.StartsWith("Vodka", StringComparison.OrdinalIgnoreCase) && IsVodka(d));
@@ -1068,7 +1090,7 @@ class MainForm : Form {
         larpDir = dir; string ver = VerName(dir);
         try { File.WriteAllText(verPath, Path.GetFileName(dir)); } catch { }
         cap.Text = "Kara Launcher  ·  " + ver; hero.Version = ver; hero.Invalidate();
-        buildCard.Title = BuildTitle(dir); buildCard.Desc = BuildText(dir); buildCard.Invalidate(); UpdateChips(); UpdatePicNote();
+        buildCard.Title = BuildTitle(dir); buildCard.Desc = BuildText(dir); buildCard.Invalidate(); UpdateChips(); UpdatePicNote(); BuildBindRows();
         RefreshSession();
         status.Text = IsBandaid(dir) ? "Выбран Bandaid. Сейвы общие; перед запуском лончер копирует их в Saves\\Bandaid-auto." : IsVodka(dir) ? "Выбран VODKA. Сейвы общие; перед запуском лончер копирует их в Saves\\Vodka-auto." : "Выбрана " + ver + ". Сейвы и настройки — общие.";
     }
@@ -1162,10 +1184,11 @@ class MainForm : Form {
     void Set(int res, int dlss, int fg, int detail, int light, int shadow) {
         cRes.SelectedIndex = res; cDlss.SelectedIndex = dlss; cFg.SelectedIndex = fg; cDetail.SelectedIndex = detail; cLight.SelectedIndex = light; cShadow.SelectedIndex = shadow;
     }
-    DarkSelect[] All() { return new[] { cPreset, cRes, cDlss, cFg, cDetail, cLight, cShadow, cWindow, cFps, cPrompts, cHang, cTaa, cKeep, cRefl, cMouse, cCap, cWait, cRr, cSharp, cExpo, cVib, cVign, cDof, cFlare, cHdr, cConsole }; }
+    DarkSelect[] All() { return new[] { cPreset, cRes, cDlss, cFg, cDetail, cLight, cShadow, cWindow, cFps, cPrompts, cHang, cTaa, cKeep, cRefl, cMouse, cCap, cWait, cRr, cSharp, cExpo, cVib, cVign, cDof, cFlare, cHdr, cConsole, cInput, cSens, cInvY, cKbDrive }; }
     void LoadPrefs() {
         cPreset.SelectedIndex = 1; ApplyPreset();
         cConsole.SelectedIndex = vramMb > 0 && vramMb < 10000 ? 1 : 0;  // the first run: Series S on a card under 10 GB
+        cInput.SelectedIndex = 1; cSens.SelectedIndex = 2; cPrompts.SelectedIndex = 3;  // the keyboard and mouse on, as both builds have them by default; prompts by what is plugged in
         if (!File.Exists(prefsPath)) return;
         try {
             var p = File.ReadAllText(prefsPath).Split(','); var all = All();
@@ -1204,13 +1227,13 @@ class MainForm : Form {
             env["LARP_DISPLAY_MODE"] = new[] { "borderless", "fullscreen", "windowed" }[cWindow.SelectedIndex];
             if (cFps.SelectedIndex == 0) env["LARP_PERF_OVERLAY"] = "1";
             env["LARP_STACKS_AT_KILL"] = "1";
-            if (cMouse.SelectedIndex == 0) { env["LARP_CONTROLS"] = "pad"; env["LARP_MAP_MOUSE"] = "0"; env["LARP_MOUSE_CAMERA"] = "0"; }
+            if (cInput.SelectedIndex == 0) { env["LARP_CONTROLS"] = "pad"; env["LARP_MAP_MOUSE"] = "0"; env["LARP_MOUSE_CAMERA"] = "0"; }
             env["LARP_AUDIO_LOCK"] = "1"; if (cWait.SelectedIndex == 0) env["LARP_PIPELINE_WAIT_MS"] = "8";
             if (cHang.SelectedIndex == 0) env["LARP_TITLE_WATCHDOG"] = "0";
             if (bd) {
                 // Bandaid's own switches as its scripts\launch.ps1 sets them (efa018b), but the overlay and the controls, which are the launcher's
                 foreach (var sw in BDSW.Split(';')) { int eq = sw.IndexOf('='); env[sw.Substring(0, eq)] = sw.Substring(eq + 1); }
-                if (cMouse.SelectedIndex == 1) env["LARP_CONTROLS"] = "mnk";
+                if (cInput.SelectedIndex == 1) env["LARP_CONTROLS"] = "mnk";
                 // the output size, upscaler and frame generation by the environment: the first run has no settings.ini yet
                 env["LARP_RESOLUTION"] = cRes.SelectedItem;
                 if (cDlss.SelectedIndex < 4) { env["LARP_UPSCALER"] = "dlss"; env["LARP_UPSCALER_SCALE"] = new[] { "0.667", "0.58", "0.5", "0.333" }[cDlss.SelectedIndex]; } else env["LARP_UPSCALER"] = "off";
@@ -1244,6 +1267,7 @@ class MainForm : Form {
                 if (cVign.SelectedIndex == 1) env["LARP_VIGNETTE"] = "0";
                 if (cDof.SelectedIndex == 1) env["LARP_DEPTH_OF_FIELD"] = "0";
             }
+            ApplyControls(larpDir, env);
             if (cSharp.SelectedIndex > 0) env["LARP_SHARPENING"] = new[] { "", "0.2", "0.4", "0.6" }[cSharp.SelectedIndex];
             if (cExpo.SelectedIndex > 0) env["LARP_EXPOSURE"] = new[] { "", "-0.5", "-0.25", "+0.25", "+0.5" }[cExpo.SelectedIndex];
             if (cHdr.SelectedIndex == 1) env["LARP_HDR"] = "1";
@@ -1266,22 +1290,29 @@ class MainForm : Form {
             if (!preload) RotatePlayLog(logs, log);
             if (!preload) try { File.WriteAllText(Path.Combine(logs, "play.kara.txt"), "light=" + li + " cap=" + env["LARP_FRAME_RATE"] + (env.ContainsKey("LARP_UPSCALER") || env.ContainsKey("LARP_RR") ? " rr=1" : "")); } catch { }
             if (preload) { env["LARP_PRELOAD"] = "1"; env.Remove("LARP_TITLE_WATCHDOG"); }
-            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
-                "/d /c \"\"" + exe + "\" run \"" + title + "\" --execute" + (cConsole.SelectedIndex == 1 ? " --console series-s" : "") + " -- -skipToIIS > \"" + log + "\" 2>&1\"");
-            psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.WorkingDirectory = larpDir;
+            var psi = new ProcessStartInfo(exe, "run \"" + title + "\" --execute" + (cConsole.SelectedIndex == 1 ? " --console series-s" : "") + " -- -skipToIIS");
+            psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.WorkingDirectory = larpDir; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
             foreach (System.Collections.DictionaryEntry de in Environment.GetEnvironmentVariables()) { string key = (string)de.Key; if (key.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase)) psi.EnvironmentVariables.Remove(key); }
             foreach (var kv in env) psi.EnvironmentVariables[kv.Key] = kv.Value;
-            var proc = Process.Start(psi);
-            if (bd && preload) WatchBandaidWarm(log);
+            StreamWriter logW;  // opened before the game starts: its output has somewhere to go from the first line
+            try { logW = new StreamWriter(new FileStream(log, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete), new UTF8Encoding(false)); }
+            catch (IOException) { log = Path.Combine(Path.GetDirectoryName(log), "play-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log"); logW = new StreamWriter(new FileStream(log, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete), new UTF8Encoding(false)); }
+            logW.AutoFlush = true;
+            Process proc;
+            try { proc = Process.Start(psi); } catch { logW.Dispose(); throw; }
+            int ended = 0;  // the log closes when both output streams of the game have ended, not when its process has: a slow teardown must not hold up the session
+            DataReceivedEventHandler toLog = (s2, e2) => { lock (logW) { try { if (e2.Data != null) logW.WriteLine(e2.Data); else if (++ended == 2) logW.Dispose(); } catch { } } };
+            proc.OutputDataReceived += toLog; proc.ErrorDataReceived += toLog; proc.BeginOutputReadLine(); proc.BeginErrorReadLine();
+            if (bd && preload) WatchBandaidWarm(log, proc);
             status.Text = preload ? "Прогрев идёт: окно игры закроется само, когда всё соберётся." : bd ? "Bandaid запущен, копия сейвов — в Saves\\Bandaid-auto. Приятной игры!" : vd ? "VODKA запущен, копия сейвов — в Saves\\Vodka-auto. Приятной игры!" : "Игра запущена. Приятной игры!";
             play.Enabled = false; warm.Enabled = false; play.Invalidate(); warm.Invalidate();
             WindowState = FormWindowState.Minimized;
-            proc.EnableRaisingEvents = true;
             proc.Exited += (s, e) => BeginInvoke((Action)(() => {
                 WindowState = FormWindowState.Normal; play.Enabled = true; warm.Enabled = true; play.Invalidate(); warm.Invalidate();
                 status.Text = preload ? (proc.ExitCode == 0 || warmDone ? "Прогрев готов — можно играть!" : "Прогрев прерван (код " + proc.ExitCode + "), лог logs\\preload.log") : (proc.ExitCode == 0 ? "Игра закрыта." : "Игра завершилась с кодом " + proc.ExitCode + " — лог в logs\\play.log");
                 RefreshSession();
             }));
+            proc.EnableRaisingEvents = true;  // after the handler: an exit at once still reaches it
         } catch (Exception ex) { MessageBox.Show(ex.Message, "Ошибка запуска"); }
     }
     // Bandaid's save code is older than Larp 1.3.0's: a zip of the shared data (saves + settings) before each of its runs, the last 10 kept
@@ -1300,12 +1331,12 @@ class MainForm : Form {
     }
     bool warmDone;
     // Bandaid's warm run does not end by itself: 30 s after the log says every queued pipeline is made (its blobs written by then), the game is closed
-    void WatchBandaidWarm(string log) {
+    void WatchBandaidWarm(string log, Process game) {
         DateTime? doneAt = null;
         var tm = new Timer { Interval = 2000 };
         tm.Tick += (s, e) => {
-            var ps = Process.GetProcessesByName("bandaid");
-            if (ps.Length == 0) { tm.Stop(); tm.Dispose(); return; }
+            bool gone; try { gone = game.HasExited; } catch { gone = true; }
+            if (gone) { tm.Stop(); tm.Dispose(); return; }
             if (doneAt == null) {
                 try {
                     using (var fs = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
@@ -1316,7 +1347,7 @@ class MainForm : Form {
                 if (doneAt != null) status.Text = "Прогрев: всё собрано, дописываю кэш и закрываю игру…";
             } else if ((DateTime.Now - doneAt.Value).TotalSeconds >= 30) {
                 warmDone = true;
-                foreach (var p in ps) { try { p.Kill(); } catch { } }
+                try { game.Kill(); } catch { }
                 tm.Stop(); tm.Dispose();
             }
         };
@@ -1334,6 +1365,285 @@ class MainForm : Form {
             Array.Sort(old, (a, b) => b.LastWriteTime.CompareTo(a.LastWriteTime));
             for (int i = 20; i < old.Length; i++) { string sc = Path.Combine(logs, Path.GetFileNameWithoutExtension(old[i].Name) + ".kara.txt"); old[i].Delete(); if (File.Exists(sc)) File.Delete(sc); }
         } catch { }
+    }
+    // ---- controls: the keyboard and mouse of VODKA (bindings.ini, LARP_MNK_BINDINGS) and Bandaid (controls.ini, LARP_CONTROLS_INI) ----
+    DarkSelect cInput, cSens, cInvY, cKbDrive; Panel bindPanel; Card bindCard; bool scaledUp, ctlReady, applyingCtl;
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string idList);
+    static readonly string[] SensF = { "0.5", "0.75", "1", "1.25", "1.5", "2", "3" };
+    // VODKA 0.6.3's own default file (crates/larp-hle/src/modules/gameinput/mnk.rs, DEFAULT_BINDINGS_INI)
+    const string VodkaDefaultBindings = "# Save to reload bindings while playing, or use F10 -> Controls.\r\n# Restart to change Enabled, NativeAim, MenuMouse or prompt icons.\r\n# Live hotkeys: F5 = on-foot mode, F6 = cursor lock, F8 = auto-center, [/] = AimSensitivity\r\nSensitivity = 0.135\r\nNativeAim = 1\r\nAimSensitivity = 0.0015\r\nInvertY = 0\r\nMenuMouse = 1\r\nPrompts = auto\r\nKeyboardDriving = 1\r\nVehicleAutoCenter = auto\r\nNativeActions = 1\r\nWheelWeaponSwitch = 1\r\nHeadlights = H\r\nQuickThrow = G\r\nSwitchShoulder = X\r\nDive = Ctrl\r\nVehicleAim = Mouse2\r\nHandbrake = Space\r\nAircraftYawLeft = Q\r\nAircraftYawRight = E\r\nFocus = CapsLock, Mouse4\r\nRightStickMouse = Alt\r\nMoveUp = W\r\nMoveDown = S\r\nMoveLeft = A\r\nMoveRight = D\r\nSprint = none\r\nSprintMode = tap\r\nRT = Mouse1\r\nLT = Mouse2\r\nA = Shift, Enter\r\nB = R, Backspace\r\nX = Space, X\r\nY = F\r\nLB = Tab\r\nRB = Q, Mouse5\r\nLS = Ctrl\r\nRS = C, Mouse3\r\nMenu = Esc\r\nView = V\r\nDpadUp = Up\r\nDpadDown = Down\r\nDpadLeft = Left\r\nDpadRight = E, Right\r\nLookUp = I\r\nLookDown = K\r\nLookLeft = J\r\nLookRight = L\r\n";
+    // the lines the page lists: the file's key and what it does (VODKA binds keys to the pad's buttons)
+    static readonly string[][] VodkaRows = {
+        new[] { "MoveUp", "Вперёд" }, new[] { "MoveDown", "Назад" }, new[] { "MoveLeft", "Влево" }, new[] { "MoveRight", "Вправо" },
+        new[] { "A", "Бег / выбор (A)" }, new[] { "X", "Прыжок (X)" }, new[] { "LS", "Присесть (L3)" }, new[] { "Y", "Сесть в транспорт (Y)" },
+        new[] { "RT", "Стрельба / газ (RT)" }, new[] { "LT", "Прицел / тормоз (LT)" }, new[] { "B", "Перезарядка / назад (B)" }, new[] { "RB", "Укрытие (RB)" },
+        new[] { "LB", "Колесо оружия (LB)" }, new[] { "RS", "Взгляд назад (R3)" }, new[] { "View", "Карта" }, new[] { "Menu", "Пауза" },
+        new[] { "DpadUp", "Телефон (D-pad вверх)" }, new[] { "DpadDown", "D-pad вниз" }, new[] { "DpadLeft", "D-pad влево" }, new[] { "DpadRight", "D-pad вправо" },
+        new[] { "Sprint", "Бег отдельной клавишей" }, new[] { "Focus", "Фокус" }, new[] { "Dive", "Перекат / нырок" }, new[] { "QuickThrow", "Быстрый бросок" },
+        new[] { "SwitchShoulder", "Сменить плечо" }, new[] { "Headlights", "Фары" }, new[] { "Handbrake", "Ручник" }, new[] { "VehicleAim", "Прицел из машины" },
+        new[] { "AircraftYawLeft", "Самолёт: влево" }, new[] { "AircraftYawRight", "Самолёт: вправо" }, new[] { "RightStickMouse", "Мышь как правый стик" },
+        new[] { "LookUp", "Камера вверх" }, new[] { "LookDown", "Камера вниз" }, new[] { "LookLeft", "Камера влево" }, new[] { "LookRight", "Камера вправо" }
+    };
+    // Bandaid 1.0.7's actions with their default keys (binds.rs ACTIONS: the owner's keymap, used where controls.ini has no line)
+    static readonly string[][] BandaidRows = {
+        new[] { "move_up", "Вперёд", "W" }, new[] { "move_down", "Назад", "S" }, new[] { "move_left", "Влево", "A" }, new[] { "move_right", "Вправо", "D" },
+        new[] { "sprint", "Бег", "Shift" }, new[] { "jump", "Прыжок", "Space" }, new[] { "crouch", "Присесть", "Ctrl" }, new[] { "walk", "Шаг (удерживать)", "none" },
+        new[] { "shoot", "Стрельба", "Mouse1" }, new[] { "aim", "Прицел", "Mouse2" }, new[] { "reload", "Перезарядка", "R" }, new[] { "melee", "Ближний бой", "V" },
+        new[] { "cover", "Укрытие", "Q" }, new[] { "weapon_wheel", "Колесо оружия", "Tab, Mouse4" }, new[] { "enter_vehicle", "Сесть в транспорт", "F" }, new[] { "look_behind", "Взгляд назад", "Mouse3" },
+        new[] { "map", "Карта", "M" }, new[] { "menu", "Пауза", "Esc" }, new[] { "phone", "Телефон", "Y" }, new[] { "focus", "Фокус", "T" },
+        new[] { "partner_menu", "Меню напарника", "B" }, new[] { "detonate", "Взрыватель", "J" }, new[] { "radio", "Радио", "Period, Slash" }, new[] { "interact", "Взаимодействие", "none" },
+        new[] { "headlights", "Фары", "L" }, new[] { "horn", "Гудок", "H" }, new[] { "car_mode", "Езда: W/S — газ и тормоз", "CapsLock" }, new[] { "rest", "Отдых", "Z" },
+        new[] { "confirm", "Меню: выбрать", "Enter" }, new[] { "cancel", "Меню: назад", "Backspace" }
+    };    string BindPath(string dir) { return IsVodka(dir) ? Path.Combine(dir, "bindings.ini") : IsBandaid(dir) ? Path.Combine(dir, "controls.ini") : null; }
+    const string BandaidBindHeader = "; Bandaid controls.ini (Kara Launcher): action = keys, several keys by commas, none for none.\r\n; An action without a line keeps Bandaid's default keys. In game: F10 -> Controls.\r\n";
+    void EnsureBindFile(string dir) {
+        string p = BindPath(dir); if (p == null || File.Exists(p)) return;
+        File.WriteAllText(p, IsVodka(dir) ? VodkaDefaultBindings : BandaidBindHeader, new UTF8Encoding(false));
+    }
+    static string IniGet(string[] lines, string key) {
+        foreach (var line in lines) {
+            var t = line.Trim(); if (t.Length == 0 || t[0] == ';' || t[0] == '#') continue;
+            int eq = t.IndexOf('='); if (eq <= 0) continue;
+            if (string.Equals(t.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase)) return t.Substring(eq + 1).Trim();
+        }
+        return null;
+    }
+    static void IniSet(string path, string key, string value) {
+        var lines = File.Exists(path) ? new List<string>(File.ReadAllLines(path)) : new List<string>();
+        bool done = false;
+        for (int i = 0; i < lines.Count && !done; i++) {
+            var t = lines[i].Trim(); if (t.Length == 0 || t[0] == ';' || t[0] == '#') continue;
+            int eq = t.IndexOf('='); if (eq <= 0) continue;
+            if (string.Equals(t.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase)) { lines[i] = key + " = " + value; done = true; }
+        }
+        if (!done) lines.Add(key + " = " + value);
+        string tmp = path + ".tmp";  // whole beside it, then in its place: a full disk or a crash leaves the old file
+        File.WriteAllLines(tmp, lines.ToArray(), new UTF8Encoding(false));
+        if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
+    }
+    // before a start: the page's mouse settings into the build's file, and the file's path to the build
+    void ApplyControls(string dir, Dictionary<string, string> env) {
+        string p = BindPath(dir); if (p == null) return;
+        try {
+            EnsureBindFile(dir);
+            if (IsVodka(dir)) {
+                env["LARP_MNK_BINDINGS"] = p;
+                if (cInput.SelectedIndex == 0) env["LARP_MNK"] = "0";
+            } else {
+                env["LARP_CONTROLS_INI"] = p;
+            }
+        } catch (Exception ex) { status.Text = "Не удалось записать раскладку: " + ex.Message; }
+    }
+    int Sc(int v) { return scaledUp ? (int)Math.Round(v * UI.S) : v; }
+    void BuildControlsPage(Page cp) {
+        cp.Header("Управление", "Клавиатура и мышь в VODKA и Bandaid. Всё это меняется и прямо в игре: F10 → Controls.");
+        SettingCard(cp, 24, 82, "Ввод", "Чем управлять игрой", cInput); SettingCard(cp, 534, 82, "Чувствительность мыши", "Обзор мышью", cSens);
+        SettingCard(cp, 24, 182, "Инверсия по вертикали", "Мышь вверх — камера вниз", cInvY); SettingCard(cp, 534, 182, "Езда с клавиатуры", "W / S за рулём — газ и тормоз", cKbDrive);
+        bindCard = new Card { Location = new Point(24, 282), Size = new Size(996, 380), Title = "Клавиши", Desc = "" }; cp.Controls.Add(bindCard);
+        bindPanel = new Panel { Location = new Point(16, 76), Size = new Size(964, 240), AutoScroll = true, BackColor = UI.Card }; bindCard.Controls.Add(bindPanel);
+        bindPanel.HandleCreated += (s, e) => { try { SetWindowTheme(bindPanel.Handle, "DarkMode_Explorer", null); } catch { } };  // a dark scroll bar (Windows 10 1809+)
+        foreach (var c in new[] { cSens, cInvY, cKbDrive }) c.SelectedIndexChanged += (s, e) => { if (ctlReady && !applyingCtl) WriteMouseSettings(); };
+        var open = new GlowButton { Text = "Открыть файл раскладки", Glyph = "\uE8E5", Primary = false, Font = UI.F(9.5f, FontStyle.Bold), Location = new Point(16, 324), Size = new Size(250, 44), BackColor = UI.Card };
+        open.Click += (s, e) => { string p = BindPath(larpDir); if (p == null) return; try { EnsureBindFile(larpDir); Process.Start("notepad.exe", "\"" + p + "\""); } catch (Exception ex) { status.Text = ex.Message; } };
+        bindCard.Controls.Add(open);
+        var reset = new GlowButton { Text = "Сбросить клавиши", Glyph = "\uE777", Primary = false, Font = UI.F(9.5f, FontStyle.Bold), Location = new Point(282, 324), Size = new Size(220, 44), BackColor = UI.Card };
+        reset.Click += (s, e) => {
+            string p = BindPath(larpDir); if (p == null) return;
+            if (MessageBox.Show(this, "Вернуть клавиши " + VerName(larpDir) + " к раскладке по умолчанию?", "Kara Launcher", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            try { if (File.Exists(p)) File.Copy(p, p + ".bak", true); File.WriteAllText(p, IsVodka(larpDir) ? VodkaDefaultBindings : BandaidBindHeader, new UTF8Encoding(false)); BuildBindRows(); status.Text = "Клавиши сброшены, прежний файл — " + Path.GetFileName(p) + ".bak"; } catch (Exception ex) { status.Text = ex.Message; }
+        };
+        bindCard.Controls.Add(reset);
+        BuildBindRows();
+    }    void BuildBindRows() {
+        if (bindPanel == null) return;
+        bindPanel.SuspendLayout();
+        while (bindPanel.Controls.Count > 0) { var c = bindPanel.Controls[0]; bindPanel.Controls.RemoveAt(0); c.Dispose(); }
+        string dir = larpDir, p = BindPath(dir);
+        if (p == null) {
+            bindCard.Title = "Клавиши";
+            bindCard.Desc = "Переназначать клавиши можно в VODKA и Bandaid: выбери одну из них на главной или поставь на странице «Сборка».";
+            bindCard.Invalidate(); bindPanel.ResumeLayout(); return;
+        }
+        bool vd = IsVodka(dir); var rows = vd ? VodkaRows : BandaidRows;
+        string[] defs = VodkaDefaultBindings.Split(new[] { "\r\n" }, StringSplitOptions.None);
+        string[] lines;
+        try { lines = File.Exists(p) ? File.ReadAllLines(p) : (vd ? defs : new string[0]); } catch { lines = vd ? defs : new string[0]; }
+        // the file's own mouse settings show on the page: they may have changed in game (F10 -> Controls)
+        applyingCtl = true;
+        try {
+            string sv = IniGet(lines, vd ? "Sensitivity" : "sensitivity"), iv = IniGet(lines, vd ? "InvertY" : "invert_y"), kv = IniGet(lines, vd ? "KeyboardDriving" : "keyboard_driving");
+            double sf;  // what is not in the file is the build's default: 1x, not inverted, W / S drive
+            cSens.SelectedIndex = 2; cInvY.SelectedIndex = 0; cKbDrive.SelectedIndex = 0;
+            if (sv != null && double.TryParse(sv, NumberStyles.Float, CultureInfo.InvariantCulture, out sf)) {
+                if (vd) sf /= 0.135;
+                int best = 0; for (int k = 1; k < SensF.Length; k++) if (Math.Abs(double.Parse(SensF[k], CultureInfo.InvariantCulture) - sf) < Math.Abs(double.Parse(SensF[best], CultureInfo.InvariantCulture) - sf)) best = k;
+                cSens.SelectedIndex = best;
+            }
+            if (iv != null) cInvY.SelectedIndex = iv == "1" || iv.Equals("true", StringComparison.OrdinalIgnoreCase) || iv.Equals("on", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            if (kv != null) cKbDrive.SelectedIndex = kv == "0" || kv.Equals("false", StringComparison.OrdinalIgnoreCase) || kv.Equals("off", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        } finally { applyingCtl = false; }        bindCard.Title = "Клавиши · " + VerName(dir);
+        bindCard.Desc = "Клик по клавише — назначить другую, Delete в окне выбора — убрать. Файл: " + p;
+        bindCard.Invalidate();
+        for (int i = 0; i < rows.Length; i++) {
+            string key = rows[i][0], label = rows[i][1];
+            string val = IniGet(lines, key);
+            if (val == null) val = vd ? (IniGet(defs, key) ?? "none") : rows[i][2];
+            int x = (i % 2) * 476, y = (i / 2) * 40;
+            var lb = new Label { Text = label, Font = UI.LF(9.5f), ForeColor = UI.Soft, BackColor = UI.Card, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft, Location = new Point(Sc(x + 4), Sc(y + 2)), Size = new Size(Sc(236), Sc(34)) };
+            var bt = new Button { Text = val, Font = UI.LF(9.5f, FontStyle.Bold), ForeColor = UI.Fg, BackColor = UI.Card2, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, Location = new Point(Sc(x + 244), Sc(y + 2)), Size = new Size(Sc(200), Sc(34)), TabStop = false };
+            bt.FlatAppearance.BorderColor = UI.Line2; bt.FlatAppearance.MouseOverBackColor = UI.Line; bt.FlatAppearance.MouseDownBackColor = UI.Line2;
+            bt.Click += (s, e) => Rebind((Button)s, key, label);
+            bindPanel.Controls.Add(lb); bindPanel.Controls.Add(bt);
+        }
+        bindPanel.ResumeLayout();
+    }
+    void Rebind(Button bt, string key, string label) {
+        string p = BindPath(larpDir); if (p == null) return;
+        using (var kc = new KeyCapture(label)) {
+            if (kc.ShowDialog(this) != DialogResult.OK || kc.Result == null) return;
+            try {
+                EnsureBindFile(larpDir);
+                string val = kc.Result; bool vd = IsVodka(larpDir);
+                if (!vd && val != "none") { string was = IniGet(File.ReadAllLines(p), key); int bar = was == null ? -1 : was.IndexOf('|'); if (bar >= 0) val += " " + was.Substring(bar); }  // Bandaid's "| tap" and the like stay
+                IniSet(p, key, val); bt.Text = kc.Result;
+                status.Text = !vd && val == "none" && (key == "shoot" || key == "aim") ? label + ": в Bandaid прицел и выстрел всё равно остаются на кнопках мыши." : label + ": " + kc.Result + " (" + Path.GetFileName(p) + ")";
+            }
+            catch (Exception ex) { status.Text = "Не удалось записать: " + ex.Message; }
+        }
+    }    // the page's mouse settings into the selected build's file at once
+    void WriteMouseSettings() {
+        string p = BindPath(larpDir); if (p == null) return;
+        try {
+            EnsureBindFile(larpDir);
+            double f = double.Parse(SensF[cSens.SelectedIndex], CultureInfo.InvariantCulture);
+            if (IsVodka(larpDir)) {
+                IniSet(p, "Sensitivity", (0.135 * f).ToString("0.####", CultureInfo.InvariantCulture));
+                IniSet(p, "InvertY", cInvY.SelectedIndex == 1 ? "1" : "0");
+                IniSet(p, "KeyboardDriving", cKbDrive.SelectedIndex == 0 ? "1" : "0");
+            } else {
+                IniSet(p, "sensitivity", f.ToString("0.##", CultureInfo.InvariantCulture));
+                IniSet(p, "invert_y", cInvY.SelectedIndex == 1 ? "1" : "0");
+                IniSet(p, "keyboard_driving", cKbDrive.SelectedIndex == 0 ? "1" : "0");
+            }
+            status.Text = "Мышь: записано в " + Path.GetFileName(p) + ".";
+        } catch (Exception ex) { status.Text = "Не удалось записать раскладку: " + ex.Message; }
+    }    // ---- the launcher updating itself from its GitHub releases, and its builds to the versions it pins ----
+    GlowButton updBtn; string updVersion, updUrl, updSha; public string UpdatedFrom; public bool AutoUpdate;
+    static string Str(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : ""; }
+    static string GetText(string url) {
+        var req = (HttpWebRequest)WebRequest.Create(url);
+        req.UserAgent = "KaraLauncher/" + LauncherVersion; req.Timeout = 15000; req.AllowAutoRedirect = true;
+        using (var resp = req.GetResponse()) using (var rd = new StreamReader(resp.GetResponseStream())) return rd.ReadToEnd();
+    }
+    void CheckLauncherUpdate() {
+        try { File.Delete(Path.Combine(homeDir, "KaraLauncher.old.exe")); } catch { }
+        var th = new System.Threading.Thread(() => {
+            try {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+                var rel = new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(GetText("https://api.github.com/repos/" + Repo + "/releases/latest")) as Dictionary<string, object>;
+                string tag = Str(rel, "tag_name").TrimStart('v', 'V');
+                Version have = new Version(LauncherVersion), got;
+                if (!Version.TryParse(tag, out got) || got <= have) return;
+                string url = null, sha = null, sums = null, zipName = null;
+                object assetsObj; rel.TryGetValue("assets", out assetsObj);
+                var assets = assetsObj as System.Collections.IEnumerable;
+                if (assets != null) foreach (var o in assets) {
+                    var a = o as Dictionary<string, object>; string name = Str(a, "name");
+                    if (name == "SHA256SUMS.txt") sums = Str(a, "browser_download_url");
+                    if (!string.Equals(name, "KaraLauncher-" + tag + ".zip", StringComparison.OrdinalIgnoreCase)) continue;  // this release's own package only
+                    zipName = name; url = Str(a, "browser_download_url");
+                    var dm = Regex.Match(Str(a, "digest"), "^sha256:([0-9a-fA-F]{64})$"); if (dm.Success) sha = dm.Groups[1].Value.ToLowerInvariant();
+                }
+                if (url != null && sha == null && sums != null) {
+                    var m = Regex.Match(GetText(sums), @"(?im)^([0-9a-f]{64})\s+\*?" + Regex.Escape(zipName) + @"\s*$");
+                    if (m.Success) sha = m.Groups[1].Value.ToLowerInvariant();
+                }
+                if (url == null || sha == null) return;  // no package with a checksum: nothing is installed blind
+                BeginInvoke((Action)(() => OfferLauncherUpdate(tag, url, sha)));
+            } catch { }
+        });
+        th.IsBackground = true; th.Start();
+    }
+    void OfferLauncherUpdate(string ver, string url, string sha) {
+        updVersion = ver; updUrl = url; updSha = sha;
+        if (updBtn != null) { updBtn.Text = "Обновить лончер до " + ver; updBtn.Sub = "сейчас " + LauncherVersion; updBtn.Visible = true; updBtn.BringToFront(); updBtn.Invalidate(); }
+        if (AutoUpdate) { SelfUpdate(); return; }  // --update: no question
+        if (!installing) status.Text = "Вышел Kara Launcher " + ver + ": кнопка «Обновить лончер» справа внизу.";
+        string skip = Path.Combine(homeDir, "kara-launcher-skip.txt");
+        try { if (File.Exists(skip) && File.ReadAllText(skip).Trim() == ver) return; } catch { }
+        if (installing || asking || GameRunning()) return;
+        if (MessageBox.Show(this, "Вышла новая версия Kara Launcher: " + ver + " (у тебя " + LauncherVersion + ").\n\nОбновить сейчас? Лончер скачает её с GitHub, сверит контрольную сумму и перезапустится. Сборки, сейвы и настройки останутся.\n\n«Нет» — не спрашивать про эту версию (кнопка обновления останется на главной).", "Kara Launcher", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes) SelfUpdate();
+        else { try { File.WriteAllText(skip, ver); } catch { } }
+    }
+    void SelfUpdate() {
+        if (updUrl == null || installing) return;
+        if (GameRunning()) { status.Text = "Сначала закрой игру, потом «Обновить лончер»."; return; }
+        installing = true; SetInstallButtons(false); updBtn.Enabled = false; updBtn.Invalidate(); ShowPage(0);
+        string ver = updVersion, url = updUrl, sha = updSha;
+        var th = new System.Threading.Thread(() => {
+            string err = null;
+            try { DoSelfUpdate(ver, url, sha); } catch (Exception ex) { err = ex.Message; }
+            try {
+                BeginInvoke((Action)(() => {
+                    if (err == null) { Application.Exit(); return; }  // the new launcher has started
+                    installing = false; SetInstallButtons(true); updBtn.Enabled = true; updBtn.Invalidate();
+                    status.Text = "Обновление не удалось: " + err;
+                    MessageBox.Show(this, "Обновление лончера не удалось:\n\n" + err, "Kara Launcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }));
+            } catch { }
+        });
+        th.IsBackground = true; th.Start();
+    }
+    void DoSelfUpdate(string ver, string url, string sha) {
+        ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+        string dl = Path.Combine(homeDir, "downloads"); Directory.CreateDirectory(dl);
+        string zip = Path.Combine(dl, "KaraLauncher-" + ver + ".zip");
+        Fetch(url, zip, sha, "Kara Launcher " + ver);
+        string x = Path.Combine(dl, "KaraLauncher-" + ver); if (Directory.Exists(x)) Directory.Delete(x, true);
+        Say("Распаковываю Kara Launcher " + ver + "…");
+        ZipFile.ExtractToDirectory(zip, x);
+        string root = File.Exists(Path.Combine(x, @"KaraLauncher\KaraLauncher.exe")) ? Path.Combine(x, "KaraLauncher") : x;
+        string fresh = Path.Combine(root, "KaraLauncher.exe");
+        if (!File.Exists(fresh)) throw new Exception("в архиве нет KaraLauncher.exe");
+        string exe = Application.ExecutablePath, old = Path.Combine(homeDir, "KaraLauncher.old.exe"), staged = Path.Combine(homeDir, "KaraLauncher.new.exe");
+        File.Copy(fresh, staged, true);  // whole beside it first: then only two renames, each undone if the next fails
+        if (File.Exists(old)) File.Delete(old);
+        File.Move(exe, old);  // a running program can be renamed, not overwritten
+        try { File.Move(staged, exe); } catch { File.Move(old, exe); throw; }
+        foreach (var f in Directory.GetFiles(root)) {
+            string n = Path.GetFileName(f); if (n.Equals("KaraLauncher.exe", StringComparison.OrdinalIgnoreCase)) continue;
+            try { File.Copy(f, Path.Combine(homeDir, n), true); } catch { }
+        }
+        string fonts = Path.Combine(root, "fonts");
+        if (Directory.Exists(fonts)) { Directory.CreateDirectory(Path.Combine(homeDir, "fonts")); foreach (var f in Directory.GetFiles(fonts)) { try { File.Copy(f, Path.Combine(Path.Combine(homeDir, "fonts"), Path.GetFileName(f)), true); } catch { } } }
+        try { Directory.Delete(x, true); } catch { }
+        Say("Kara Launcher " + ver + " установлен, перезапускаю…");
+        try { Process.Start(new ProcessStartInfo(exe, "--updated " + LauncherVersion) { UseShellExecute = false, WorkingDirectory = homeDir }); }
+        catch { try { File.Move(exe, staged); File.Move(old, exe); } catch { } throw; }
+    }
+    void AfterUpdate() {
+        if (UpdatedFrom == null) return;
+        status.Text = "Kara Launcher обновлён: " + UpdatedFrom + " → " + LauncherVersion + ".";
+        var tm = new Timer { Interval = 3000 };
+        tm.Tick += (s, e) => { tm.Stop(); tm.Dispose(); try { File.Delete(Path.Combine(homeDir, "KaraLauncher.old.exe")); } catch { } };
+        tm.Start();
+    }
+    // an installed VODKA or Bandaid older than the one this launcher installs: offered once a start
+    void CheckBuildUpdates() {
+        string builds = Path.Combine(homeDir, "builds"); if (installing || !Directory.Exists(builds)) return;
+        foreach (var kind in new[] { "vodka", "bandaid" }) {
+            string pinned = kind == "vodka" ? VodkaVer : BandaidVer, prefix = kind == "vodka" ? "VODKA-" : "Bandaid-";
+            if (Directory.Exists(Path.Combine(builds, prefix + pinned))) continue;
+            string older = OlderBuild(Path.Combine(builds, prefix + pinned));
+            if (older == null) continue;
+            string name = (kind == "vodka" ? "VODKA " : "Bandaid ");
+            asking = true; DialogResult ans;
+            try { ans = MessageBox.Show(this, "Есть " + name + pinned + ", у тебя " + VerName(older) + ".\n\nОбновить сборку? Кэш шейдеров, логи и раскладка клавиш перейдут в новую версию, сейвы общие.", "Kara Launcher", MessageBoxButtons.YesNo, MessageBoxIcon.Question); } finally { asking = false; }
+            if (ans == DialogResult.Yes) { StartInstall(kind); return; }
+        }
+    }    static bool GameRunning() {
+        foreach (var n in new[] { "vodka", "bandaid", "larp", "larp-kara" }) if (Process.GetProcessesByName(n).Length > 0) return true;
+        return false;
     }
     // ---- the first run: the game's folder, the card, installing VODKA or Bandaid ----
     public bool AutoInstall;  // --install: no question before installing VODKA
@@ -1378,27 +1688,33 @@ class MainForm : Form {
         gameLbl.Text = (GameOk() ? "Папка игры: " + gameDir : "Папка игры не выбрана: нажми «Папка игры…» и укажи папку дампа, где лежит game_scarlett_master.exe.")
             + "\nСейвы: " + dataDir + "   ·   Видеокарта: " + gpuName + (vramMb > 0 ? ", " + Math.Round(vramMb / 1024.0) + " ГБ" : "");
     }
+    bool asking;  // a question of ours is open: an update found meanwhile waits for its button
     bool AskGameDir() {
-        using (var dlg = new FolderBrowserDialog { Description = "Папка с дампом игры — та, где лежит game_scarlett_master.exe", ShowNewFolderButton = false }) {
-            if (GameOk()) dlg.SelectedPath = gameDir;
+        asking = true;
+        try { return AskGameDirNow(); } finally { asking = false; }
+    }
+    bool AskGameDirNow() {
+        using (var dlg = new OpenFileDialog { Title = "Укажи game_scarlett_master.exe в папке дампа игры", Filter = "Игра (game_scarlett_master.exe)|game_scarlett_master.exe|Программы (*.exe)|*.exe", CheckFileExists = true, Multiselect = false, RestoreDirectory = true }) {
+            if (GameOk()) dlg.InitialDirectory = gameDir;
             while (dlg.ShowDialog(this) == DialogResult.OK) {
-                string p = dlg.SelectedPath;
+                string p = Path.GetDirectoryName(dlg.FileName);
                 if (File.Exists(Path.Combine(p, "game_scarlett_master.exe"))) {
                     gameDir = p; try { File.WriteAllText(Path.Combine(homeDir, "game-dir.txt"), p); } catch { }
                     UpdateGameLabel(); status.Text = "Папка игры: " + p; return true;
                 }
-                MessageBox.Show(this, "В этой папке нет game_scarlett_master.exe.\n\nУкажи корневую папку дампа игры.", "Kara Launcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, "Нужен файл game_scarlett_master.exe из корневой папки дампа игры.", "Kara Launcher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
         return false;
-    }
-    protected override void OnShown(EventArgs e) {
+    }    protected override void OnShown(EventArgs e) {
         base.OnShown(e);
         if (snapshotting) return;
         BeginInvoke((Action)(() => {
-            if (!GameOk()) { status.Text = "Сначала укажи папку с игрой."; if (!AskGameDir()) { status.Text = "Папка игры не выбрана: Сборка → «Папка игры…»."; return; } }
+            AfterUpdate();
+            CheckLauncherUpdate();  // whatever happens with the questions below
+            if (!GameOk()) { status.Text = "Сначала укажи папку с игрой."; if (!AskGameDir()) { status.Text = "Не выбрана папка игры: страница «Сборка» → «Папка игры…»."; return; } }
             if (verDirs.Count == 0) { if (AutoInstall) StartInstall("vodka"); else OfferInstall(); }
-            CheckLauncherUpdate();
+            else CheckBuildUpdates();
         }));
     }
     void OfferInstall() {
@@ -1406,7 +1722,9 @@ class MainForm : Form {
         string q = gpuNvidia
             ? "Сборка ещё не установлена.\n\nСкачать VODKA " + VodkaVer + " (официальный релиз skuza-oss/vodka) с RT-фиксом Kara для NVIDIA?\nЭто около 250 МБ и пара минут.\n\nBandaid " + BandaidVer + " можно поставить на странице «Сборка»."
             : "Сборка ещё не установлена.\n\nVODKA работает только на видеокартах NVIDIA, а здесь найдена «" + gpuName + "». Всё равно скачать VODKA " + VodkaVer + "?\n\nBandaid " + BandaidVer + " можно поставить на странице «Сборка».";
-        if (MessageBox.Show(this, q, "Kara Launcher", MessageBoxButtons.YesNo, gpuNvidia ? MessageBoxIcon.Question : MessageBoxIcon.Warning) == DialogResult.Yes) StartInstall("vodka");
+        asking = true; DialogResult ans;
+        try { ans = MessageBox.Show(this, q, "Kara Launcher", MessageBoxButtons.YesNo, gpuNvidia ? MessageBoxIcon.Question : MessageBoxIcon.Warning); } finally { asking = false; }
+        if (ans == DialogResult.Yes) StartInstall("vodka");
         else status.Text = "Сборку можно поставить потом: страница «Сборка».";
     }
     bool headless;
@@ -1426,7 +1744,7 @@ class MainForm : Form {
     }
     void StartInstall(string kind) {
         if (installing) return;
-        if (Process.GetProcessesByName("vodka").Length + Process.GetProcessesByName("bandaid").Length > 0) { status.Text = "Сначала закрой игру."; return; }
+        if (GameRunning()) { status.Text = "Сначала закрой игру."; return; }
         installing = true; SetInstallButtons(false);
         ShowPage(0);
         var th = new System.Threading.Thread(() => {
@@ -1488,16 +1806,51 @@ class MainForm : Form {
             "•  Быстрее Larp за счёт работы процессора; первый запуск собирает только нужные шейдеры, остальные — по ходу игры" }, new UTF8Encoding(true));
         return Settle(dir, tmp);
     }
-    // the new build in place of an older install of it: its shader cache and logs stay
+    // publish the new build, then bring the shader cache, logs and key bindings over from what it replaces (the same
+    // version reinstalled, else the newest installed older version). The old folder goes only when all of that came
+    // over and nothing else of the player's is in it; an earlier .old is never deleted here
     string Settle(string dir, string tmp) {
+        string from = null, prev = dir + ".old";
         if (Directory.Exists(dir)) {
-            string cache = Path.Combine(dir, "cache"); if (Directory.Exists(cache)) Directory.Move(cache, Path.Combine(tmp, "cache"));
-            string logs = Path.Combine(dir, "logs"); if (Directory.Exists(logs)) Directory.Move(logs, Path.Combine(tmp, "logs"));
-            Directory.Delete(dir, true);
+            if (Directory.Exists(prev)) prev = dir + ".old-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            Directory.Move(dir, prev); from = prev;
         }
-        Directory.Move(tmp, dir);
+        else if (Directory.Exists(prev)) from = prev;  // a publish that stopped halfway: the previous install waits there
+        else from = OlderBuild(dir);
+        try { Directory.Move(tmp, dir); }
+        catch { if (from != null && from.StartsWith(dir + ".old", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(dir)) { try { Directory.Move(from, dir); } catch { } } throw; }
+        if (from != null) {
+            bool all = true;
+            foreach (var sub in new[] { "cache", "logs" }) {
+                string a = Path.Combine(from, sub), b = Path.Combine(dir, sub);
+                if (!Directory.Exists(a)) continue;
+                try { if (!Directory.Exists(b)) Directory.Move(a, b); else all = false; } catch { all = false; }
+            }
+            foreach (var f in new[] { "bindings.ini", "controls.ini" }) { string a = Path.Combine(from, f); try { if (File.Exists(a)) File.Copy(a, Path.Combine(dir, f), true); } catch { all = false; } }
+            if (all) {
+                foreach (var e in Directory.GetFileSystemEntries(from)) {
+                    string n = Path.GetFileName(e);
+                    if (n.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) || n.Equals("install.log", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!File.Exists(Path.Combine(dir, n)) && !Directory.Exists(Path.Combine(dir, n))) { all = false; break; }  // not the build's own: the player's
+                }
+            }
+            if (all) { try { Directory.Delete(from, true); } catch { } }
+        }
         return dir;
-    }    void Fetch(string url, string path, string sha, string label) {
+    }    // the newest installed build of the kind `dir` names (VODKA-x.y.z, Bandaid-x.y.z) older than its version, or null
+    static string OlderBuild(string dir) {
+        string name = Path.GetFileName(dir), root = Path.GetDirectoryName(dir); int dash = name.IndexOf('-'); Version want;
+        if (dash < 0 || !Directory.Exists(root) || !Version.TryParse(name.Substring(dash + 1), out want)) return null;
+        string best = null; Version bestV = null;
+        foreach (var d in Directory.GetDirectories(root, name.Substring(0, dash + 1) + "*")) {
+            Version v; string n = Path.GetFileName(d);
+            if (!Version.TryParse(n.Substring(dash + 1), out v) || v >= want) continue;
+            if (!File.Exists(Path.Combine(d, @"bin\vodka.exe")) && !File.Exists(Path.Combine(d, @"bin\bandaid.exe"))) continue;
+            if (bestV == null || v > bestV) { best = d; bestV = v; }
+        }
+        return best;
+    }
+    void Fetch(string url, string path, string sha, string label) {
         if (File.Exists(path) && Sha256(path) == sha) return;
         string part = path + ".part";
         var req = (HttpWebRequest)WebRequest.Create(url);
@@ -1567,20 +1920,7 @@ class MainForm : Form {
         cVer.Invalidate();
         status.Text = name + " установлен" + (gpuNvidia ? " с RT-фиксом Kara" : "") + ". Жми «Играть»: первый запуск 15–20 минут собирает шейдеры в меню, дальше старт меньше минуты.";
     }
-    void CheckLauncherUpdate() {
-        var th = new System.Threading.Thread(() => {
-            try {
-                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
-                var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/" + Repo + "/releases/latest");
-                req.UserAgent = "KaraLauncher/" + LauncherVersion; req.Timeout = 15000;
-                string body; using (var resp = req.GetResponse()) using (var rd = new StreamReader(resp.GetResponseStream())) body = rd.ReadToEnd();
-                var m = Regex.Match(body, "\"tag_name\"\\s*:\\s*\"v?([0-9.]+)\"");
-                Version have = new Version(LauncherVersion), got;
-                if (m.Success && Version.TryParse(m.Groups[1].Value, out got) && got > have) Say("Есть новая версия лончера: " + m.Groups[1].Value + " — github.com/" + Repo + "/releases");
-            } catch { }
-        });
-        th.IsBackground = true; th.Start();
-    }    void WriteIni() {
+    void WriteIni() {
         if (!File.Exists(iniPath)) return;
         var v = new Dictionary<string, string>();
         v["resolution"] = cRes.SelectedItem;
@@ -1609,5 +1949,70 @@ class MainForm : Form {
         string text = File.ReadAllText(iniPath);
         foreach (var kv in v) text = Regex.Replace(text, "(?m)^" + Regex.Escape(kv.Key) + @"[ \t]*=[^\r\n]*", kv.Key + " = " + kv.Value);
         File.WriteAllText(iniPath, text, new UTF8Encoding(false));
+    }
+}
+
+// The next key, mouse button or wheel notch, by the names VODKA's bindings.ini and Bandaid's controls.ini both read.
+class KeyCapture : Form {
+    public string Result; readonly Label msg;
+    public KeyCapture(string action) {
+        FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false; KeyPreview = true;
+        BackColor = UI.Accent; Padding = new Padding(2); ClientSize = new Size((int)(460 * UI.S), (int)(160 * UI.S));
+        msg = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = UI.LF(10.5f), ForeColor = UI.Fg, BackColor = UI.Pop,
+            Text = "«" + action + "»\n\nНажми клавишу или кнопку мыши.\nEsc — отмена · Delete — без клавиши" };
+        msg.MouseDown += (s, e) => Btn(e.Button);
+        MouseDown += (s, e) => Btn(e.Button);
+        MouseWheel += (s, e) => Take(e.Delta > 0 ? "WheelUp" : "WheelDown");
+        Controls.Add(msg);
+    }
+    void Btn(MouseButtons b) {
+        string n = b == MouseButtons.Left ? "Mouse1" : b == MouseButtons.Right ? "Mouse2" : b == MouseButtons.Middle ? "Mouse3" : b == MouseButtons.XButton1 ? "Mouse4" : b == MouseButtons.XButton2 ? "Mouse5" : null;
+        if (n != null) Take(n);
+    }
+    void Take(string n) { Result = n; DialogResult = DialogResult.OK; }
+    protected override bool ProcessCmdKey(ref Message m, Keys keyData) {
+        Keys k = keyData & Keys.KeyCode;
+        if (k == Keys.Escape) { DialogResult = DialogResult.Cancel; return true; }
+        if (k == Keys.Delete) { Take("none"); return true; }
+        string n = KeyName(k);
+        if (n != null) Take(n); else msg.Text = "Эту клавишу сборки не знают — выбери другую.\nEsc — отмена";
+        return true;
+    }
+    public static string KeyName(Keys k) {
+        if (k >= Keys.A && k <= Keys.Z) return k.ToString();
+        if (k >= Keys.D0 && k <= Keys.D9) return ((char)('0' + (k - Keys.D0))).ToString();
+        if (k >= Keys.F1 && k <= Keys.F12) return "F" + (1 + (k - Keys.F1));
+        if (k >= Keys.NumPad0 && k <= Keys.NumPad9) return "Num" + (k - Keys.NumPad0);
+        switch (k) {
+            case Keys.Space: return "Space";
+            case Keys.ShiftKey: case Keys.LShiftKey: case Keys.RShiftKey: return "Shift";
+            case Keys.ControlKey: case Keys.LControlKey: case Keys.RControlKey: return "Ctrl";
+            case Keys.Menu: case Keys.LMenu: case Keys.RMenu: return "Alt";
+            case Keys.Tab: return "Tab";
+            case Keys.Enter: return "Enter";
+            case Keys.Back: return "Backspace";
+            case Keys.CapsLock: return "CapsLock";
+            case Keys.Up: return "Up";
+            case Keys.Down: return "Down";
+            case Keys.Left: return "Left";
+            case Keys.Right: return "Right";
+            case Keys.Insert: return "Insert";
+            case Keys.Home: return "Home";
+            case Keys.End: return "End";
+            case Keys.PageUp: return "PageUp";
+            case Keys.PageDown: return "PageDown";
+            case Keys.Oemcomma: return "Comma";
+            case Keys.OemPeriod: return "Period";
+            case Keys.OemMinus: return "Minus";
+            case Keys.Oemplus: return "Equals";
+            case Keys.OemSemicolon: return "Semicolon";
+            case Keys.OemQuestion: return "Slash";
+            case Keys.OemPipe: return "Backslash";
+            case Keys.OemOpenBrackets: return "LBracket";
+            case Keys.OemCloseBrackets: return "RBracket";
+            case Keys.OemQuotes: return "Quote";
+            case Keys.Oemtilde: return "Grave";
+        }
+        return null;
     }
 }
