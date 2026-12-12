@@ -872,7 +872,7 @@ class MainForm : Form {
     // RTDistantShadowTrace* (32_Tiled, TemporalUpsample4X32_Tiled, LeakPlug32_Tiled, LeakPlugTemporalUpsample4X32_Tiled): hung the 4080 in heavy/open spots (DRED 2026-12-06)
     const string DIST = "a1b20bc47e3c9597,17829ac71aab4e8d,e8c962358d862e3f,afeea48bbb9913ad";
     const int SB = 76, TB = 44;
-    public const string LauncherVersion = "1.2.3";
+    public const string LauncherVersion = "1.2.4";
     const string Repo = "alexander-zolkin/kara-launcher";
     // the VODKA release the launcher installs, and Kara's RT fix built from its sources (rtfix/vodka-0.6.3 in the repository)
     const string VodkaVer = "0.6.3";
@@ -1414,6 +1414,30 @@ class MainForm : Form {
         string p = BindPath(dir); if (p == null || File.Exists(p)) return;
         File.WriteAllText(p, IsVodka(dir) ? VodkaDefaultBindings : BandaidBindHeader, new UTF8Encoding(false));
     }
+    // Bandaid's other names of an action (binds.rs ACTIONS): it adds up the keys of every name of an action
+    static readonly Dictionary<string, string[]> BandaidAliases = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase) {
+        { "menu", new[] { "pause", "start" } }, { "map", new[] { "view" } }, { "weapon_wheel", new[] { "weapon_menu" } }, { "phone", new[] { "waink" } },
+        { "sprint", new[] { "run" } }, { "move_up", new[] { "move_forward" } }, { "move_down", new[] { "move_back" } }, { "enter_vehicle", new[] { "enter_exit" } },
+        { "aim", new[] { "aim_key" } }, { "shoot", new[] { "shoot_key" } }, { "car_mode", new[] { "drive_mode" } }, { "confirm", new[] { "select" } }, { "cancel", new[] { "back" } }
+    };
+    static string[] BandaidAliasesOf(string key) { string[] a; return BandaidAliases.TryGetValue(key, out a) ? a : new string[0]; }
+    // an action's keys as Bandaid reads them: its own line's and its other names' lines' together, the first "| mode" kept
+    static string BandaidGet(string[] lines, string key) {
+        var raw = new List<string>();
+        var names = new List<string> { key }; names.AddRange(BandaidAliasesOf(key));
+        foreach (var n in names) { string v = IniGet(lines, n); if (v != null) raw.Add(v); }
+        if (raw.Count <= 1) return raw.Count == 0 ? null : raw[0];
+        var keys = new List<string>(); string mode = null;
+        foreach (var v in raw) {
+            int bar = v.IndexOf('|'); if (bar >= 0 && mode == null) mode = v.Substring(bar);
+            foreach (var part in (bar >= 0 ? v.Substring(0, bar) : v).Split(',')) {
+                string k = part.Trim(); if (k.Length == 0 || k.Equals("none", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!keys.Exists(x => x.Equals(k, StringComparison.OrdinalIgnoreCase))) keys.Add(k);
+            }
+        }
+        string all = keys.Count == 0 ? "none" : string.Join(", ", keys.ToArray());
+        return mode == null ? all : all + " " + mode;
+    }
     static string IniGet(string[] lines, string key) {
         string found = null;  // the last line of the key, as Bandaid reads it
         foreach (var line in lines) {
@@ -1423,13 +1447,16 @@ class MainForm : Form {
         }
         return found;
     }
-    static void IniSet(string path, string key, string value) {
+    // the lines of the names in drop go too (Bandaid's other names of the action: their keys would still press it)
+    static void IniSet(string path, string key, string value, params string[] drop) {
         var lines = File.Exists(path) ? new List<string>(File.ReadAllLines(path)) : new List<string>();
         bool done = false;  // the first line of the key takes the value and later ones go: Bandaid reads the last, VODKA adds them up
         for (int i = 0; i < lines.Count; i++) {
             var t = lines[i].Trim(); if (t.Length == 0 || t[0] == ';' || t[0] == '#') continue;
             int eq = t.IndexOf('='); if (eq <= 0) continue;
-            if (!string.Equals(t.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase)) continue;
+            string name = t.Substring(0, eq).Trim();
+            if (Array.Exists(drop, d => string.Equals(name, d, StringComparison.OrdinalIgnoreCase))) { lines.RemoveAt(i); i--; continue; }
+            if (!string.Equals(name, key, StringComparison.OrdinalIgnoreCase)) continue;
             if (!done) { lines[i] = key + " = " + value; done = true; } else { lines.RemoveAt(i); i--; }
         }
         if (!done) lines.Add(key + " = " + value);
@@ -1498,11 +1525,11 @@ class MainForm : Form {
             if (iv != null) cInvY.SelectedIndex = iv == "1" || iv.Equals("true", StringComparison.OrdinalIgnoreCase) || iv.Equals("on", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
             if (kv != null) cKbDrive.SelectedIndex = kv == "0" || kv.Equals("false", StringComparison.OrdinalIgnoreCase) || kv.Equals("off", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         } finally { applyingCtl = false; }        bindCard.Title = "Клавиши · " + VerName(dir);
-        bindCard.Desc = "Клик по клавише — назначить другую, Delete в окне выбора — убрать. Файл: " + p;
+        bindCard.Desc = "Клик по клавише — назначить другую, «Без клавиши» в окне выбора — убрать. Файл: " + p;
         bindCard.Invalidate();
         for (int i = 0; i < rows.Length; i++) {
             string key = rows[i][0], label = rows[i][1];
-            string val = IniGet(lines, key);
+            string val = vd ? IniGet(lines, key) : BandaidGet(lines, key);
             if (val == null) val = vd ? (IniGet(defs, key) ?? "none") : rows[i][2];
             int x = (i % 2) * 476, y = (i / 2) * 40;
             var lb = new Label { Text = label, Font = UI.LF(9.5f), ForeColor = UI.Soft, BackColor = UI.Card, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft, Location = new Point(Sc(x + 4), Sc(y + 2)), Size = new Size(Sc(236), Sc(34)) };
@@ -1521,8 +1548,8 @@ class MainForm : Form {
             try {
                 EnsureBindFile(larpDir);
                 string val = kc.Result; bool vd = IsVodka(larpDir);
-                if (!vd && val != "none") { string was = IniGet(File.ReadAllLines(p), key); int bar = was == null ? -1 : was.IndexOf('|'); if (bar >= 0) val += " " + was.Substring(bar); }  // Bandaid's "| tap" and the like stay
-                IniSet(p, key, val); bt.Text = KeyText(kc.Result);
+                if (!vd && val != "none") { string was = BandaidGet(File.ReadAllLines(p), key); int bar = was == null ? -1 : was.IndexOf('|'); if (bar >= 0) val += " " + was.Substring(bar); }  // Bandaid's "| tap" and the like stay
+                IniSet(p, key, val, vd ? new string[0] : BandaidAliasesOf(key)); bt.Text = KeyText(kc.Result);
                 string clash = Clash(p, vd, key, kc.Result);
                 status.Text = !vd && val == "none" && (key == "shoot" || key == "aim") ? label + ": в Bandaid прицел и выстрел всё равно остаются на кнопках мыши."
                     : clash != null ? label + ": " + kc.Result + ". Эта клавиша уже стоит на " + clash + " — в игре сработает и то, и то."
@@ -1558,7 +1585,7 @@ class MainForm : Form {
         var hit = new List<string>();
         foreach (var row in vd ? VodkaRows : BandaidRows) {
             if (row[0] == key) continue;
-            string v = IniGet(now, row[0]); if (v == null && vd) v = IniGet(defs, row[0]); if (v == null) continue;
+            string v = vd ? IniGet(now, row[0]) : BandaidGet(now, row[0]); if (v == null && vd) v = IniGet(defs, row[0]); if (v == null) continue;
             foreach (var part in v.Split('|')[0].Split(',')) if (part.Trim().Equals(k, StringComparison.OrdinalIgnoreCase)) { hit.Add("«" + row[1] + "»"); break; }
         }
         return hit.Count == 0 ? null : string.Join(", ", hit.ToArray());
@@ -1571,33 +1598,45 @@ class MainForm : Form {
         using (var resp = req.GetResponse()) using (var rd = new StreamReader(resp.GetResponseStream())) return rd.ReadToEnd();
     }
     void CheckLauncherUpdate() {
-        try { File.Delete(Path.Combine(homeDir, "KaraLauncher.old.exe")); } catch { }
+        string self = Path.GetFileName(Application.ExecutablePath), own = Path.Combine(homeDir, "KaraLauncher.exe");
+        if ((self.Equals("KaraLauncher.new.exe", StringComparison.OrdinalIgnoreCase) || self.Equals("KaraLauncher.old.exe", StringComparison.OrdinalIgnoreCase)) && !File.Exists(own)) {
+            try { File.Copy(Application.ExecutablePath, own, false); } catch { }  // an update stopped between its two renames: the launcher's name back, from the copy that runs
+        } else { try { File.Delete(Path.Combine(homeDir, "KaraLauncher.old.exe")); } catch { } }
+        bool asked = AutoUpdate;
         var th = new System.Threading.Thread(() => {
-            try {
-                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
-                var rel = new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(GetText("https://api.github.com/repos/" + Repo + "/releases/latest")) as Dictionary<string, object>;
-                string tag = Str(rel, "tag_name").TrimStart('v', 'V');
-                Version have = new Version(LauncherVersion), got;
-                if (!Version.TryParse(tag, out got) || got <= have) return;
-                string url = null, sha = null, sums = null, zipName = null;
-                object assetsObj; rel.TryGetValue("assets", out assetsObj);
-                var assets = assetsObj as System.Collections.IEnumerable;
-                if (assets != null) foreach (var o in assets) {
-                    var a = o as Dictionary<string, object>; string name = Str(a, "name");
-                    if (name == "SHA256SUMS.txt") sums = Str(a, "browser_download_url");
-                    if (!string.Equals(name, "KaraLauncher-" + tag + ".zip", StringComparison.OrdinalIgnoreCase)) continue;  // this release's own package only
-                    zipName = name; url = Str(a, "browser_download_url");
-                    var dm = Regex.Match(Str(a, "digest"), "^sha256:([0-9a-fA-F]{64})$"); if (dm.Success) sha = dm.Groups[1].Value.ToLowerInvariant();
-                }
-                if (url != null && sha == null && sums != null) {
-                    var m = Regex.Match(GetText(sums), @"(?im)^([0-9a-f]{64})\s+\*?" + Regex.Escape(zipName) + @"\s*$");
-                    if (m.Success) sha = m.Groups[1].Value.ToLowerInvariant();
-                }
-                if (url == null || sha == null) return;  // no package with a checksum: nothing is installed blind
-                BeginInvoke((Action)(() => OfferLauncherUpdate(tag, url, sha)));
-            } catch { }
+            string said = null;
+            for (int attempt = 1; ; attempt++) {  // --update tries three times, 10 s apart: a network that comes up late
+                try { said = LookForUpdate(); break; }
+                catch (Exception ex) { said = "Не удалось проверить обновление лончера: " + ex.Message; if (!asked || attempt >= 3) break; System.Threading.Thread.Sleep(10000); }
+            }
+            if (asked && said != null) { try { BeginInvoke((Action)(() => { status.Text = said; })); } catch { } }
         });
         th.IsBackground = true; th.Start();
+    }
+    // the latest release, offered when it is newer and has this release's package with a checksum: null then, else what --update says
+    string LookForUpdate() {
+        ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+        var rel = new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(GetText("https://api.github.com/repos/" + Repo + "/releases/latest")) as Dictionary<string, object>;
+        string tag = Str(rel, "tag_name").TrimStart('v', 'V');
+        Version have = new Version(LauncherVersion), got;
+        if (!Version.TryParse(tag, out got) || got <= have) return "Обновлений нет: Kara Launcher " + LauncherVersion + " — последняя версия.";
+        string url = null, sha = null, sums = null, zipName = null;
+        object assetsObj; rel.TryGetValue("assets", out assetsObj);
+        var assets = assetsObj as System.Collections.IEnumerable;
+        if (assets != null) foreach (var o in assets) {
+            var a = o as Dictionary<string, object>; string name = Str(a, "name");
+            if (name == "SHA256SUMS.txt") sums = Str(a, "browser_download_url");
+            if (!string.Equals(name, "KaraLauncher-" + tag + ".zip", StringComparison.OrdinalIgnoreCase)) continue;  // this release's own package only
+            zipName = name; url = Str(a, "browser_download_url");
+            var dm = Regex.Match(Str(a, "digest"), "^sha256:([0-9a-fA-F]{64})$"); if (dm.Success) sha = dm.Groups[1].Value.ToLowerInvariant();
+        }
+        if (url != null && sha == null && sums != null) {
+            var m = Regex.Match(GetText(sums), @"(?im)^([0-9a-f]{64})\s+\*?" + Regex.Escape(zipName) + @"\s*$");
+            if (m.Success) sha = m.Groups[1].Value.ToLowerInvariant();
+        }
+        if (url == null || sha == null) return "Kara Launcher " + tag + " вышел без пакета с контрольной суммой: вслепую не ставлю.";  // nothing is installed blind
+        BeginInvoke((Action)(() => OfferLauncherUpdate(tag, url, sha)));
+        return null;
     }
     void OfferLauncherUpdate(string ver, string url, string sha) {
         updVersion = ver; updUrl = url; updSha = sha;
@@ -1995,13 +2034,17 @@ class KeyCapture : Form {
     public string Result; readonly Label msg;
     public KeyCapture(string action) {
         FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false; KeyPreview = true;
-        BackColor = UI.Accent; Padding = new Padding(2); ClientSize = new Size((int)(460 * UI.S), (int)(160 * UI.S));
+        BackColor = UI.Accent; Padding = new Padding(2); ClientSize = new Size((int)(460 * UI.S), (int)(194 * UI.S));
         msg = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Font = UI.LF(10.5f), ForeColor = UI.Fg, BackColor = UI.Pop,
-            Text = "«" + action + "»\n\nНажми клавишу или кнопку мыши.\nEsc — отмена · Delete — без клавиши" };
+            Text = "«" + action + "»\n\nНажми клавишу или кнопку мыши.\nEsc — отмена" };
         msg.MouseDown += (s, e) => Btn(e.Button);
         MouseDown += (s, e) => Btn(e.Button);
         MouseWheel += (s, e) => Take(e.Delta > 0 ? "WheelUp" : "WheelDown");
-        Controls.Add(msg);
+        // a button, not a key, takes the key off: every key can be bound (its click is its own, not a Mouse1 to bind)
+        var none = new Button { Text = "Без клавиши", Dock = DockStyle.Bottom, Height = (int)(34 * UI.S), Font = UI.LF(9.5f), ForeColor = UI.Fg, BackColor = UI.Card2, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, TabStop = false };
+        none.FlatAppearance.BorderColor = UI.Line2; none.FlatAppearance.MouseOverBackColor = UI.Line;
+        none.Click += (s, e) => Take("none");
+        Controls.Add(msg); Controls.Add(none);
     }
     void Btn(MouseButtons b) {
         string n = b == MouseButtons.Left ? "Mouse1" : b == MouseButtons.Right ? "Mouse2" : b == MouseButtons.Middle ? "Mouse3" : b == MouseButtons.XButton1 ? "Mouse4" : b == MouseButtons.XButton2 ? "Mouse5" : null;
@@ -2011,7 +2054,6 @@ class KeyCapture : Form {
     protected override bool ProcessCmdKey(ref Message m, Keys keyData) {
         Keys k = keyData & Keys.KeyCode;
         if (k == Keys.Escape) { DialogResult = DialogResult.Cancel; return true; }
-        if (k == Keys.Delete) { Take("none"); return true; }
         string n = KeyName(k);
         if (n != null) Take(n); else msg.Text = "Эту клавишу сборки не знают — выбери другую.\nEsc — отмена";
         return true;
@@ -2035,6 +2077,7 @@ class KeyCapture : Form {
             case Keys.Left: return "Left";
             case Keys.Right: return "Right";
             case Keys.Insert: return "Insert";
+            case Keys.Delete: return "Delete";
             case Keys.Home: return "Home";
             case Keys.End: return "End";
             case Keys.PageUp: return "PageUp";
