@@ -18,9 +18,9 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyProduct("Kara Launcher")]
 [assembly: System.Reflection.AssemblyDescription("Kara Launcher")]
 [assembly: System.Reflection.AssemblyCopyright("GPL-3.0, github.com/alexander-zolkin/kara-launcher")]
-[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.3.1")]
 
 static class App {
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -337,7 +337,7 @@ class GlowButton : Smooth {
         Color fg = Primary ? Color.FromArgb(20, 10, 18) : UI.Fg;
         using (var fi = UI.Icon(Primary ? 18f : 13f)) {
             var tsz = g.MeasureString(Text, Font);
-            float iw = Primary ? 30 : 24, total = iw + tsz.Width;
+            float iw = Glyph.Length == 0 ? 0 : (Primary ? 30 : 24), total = iw + tsz.Width;
             float x = r.X + (r.Width - total) / 2;
             float cy = Sub.Length > 0 ? r.Y + r.Height * 0.40f : r.Y + r.Height / 2;
             float nudge = Primary ? 3f * hv : 0f;   // the play glyph steps forward a little on hover
@@ -895,7 +895,7 @@ partial class MainForm : Form {
     // RTDistantShadowTrace* (32_Tiled, TemporalUpsample4X32_Tiled, LeakPlug32_Tiled, LeakPlugTemporalUpsample4X32_Tiled): hung the 4080 in heavy/open spots (DRED 2026-12-06)
     const string DIST = "a1b20bc47e3c9597,17829ac71aab4e8d,e8c962358d862e3f,afeea48bbb9913ad";
     const int SB = 76, TB = 44;
-    public const string LauncherVersion = "1.3.0";
+    public const string LauncherVersion = "1.3.1";
     const string Repo = "alexander-zolkin/kara-launcher";
     // Bandaid's scripts\launch.ps1 switches (efa018b) but LARP_PERF_OVERLAY and LARP_CONTROLS
     const string BDSW = "LARP_DEFER=1;LARP_DEFER_WORKERS=8;LARP_INSN_RECORD=1;LARP_D3D12_BACKGROUND=0;LARP_PATCH_CLZERO=1;LARP_FEED_COPY=unlocked;LARP_HEAP_LOOKS=lean;LARP_HEAP_AHEAD=1;LARP_FEED_SEND=prepared;LARP_TRIM=1;LARP_QOS=high;LARP_REPLAY=lean;LARP_EXEC_BATCH=1;LARP_OPUS=lib;LARP_INFLATE=libdeflate;LARP_PIECES=fast;LARP_PIECES_TAKE=apart;LARP_TEX_AHEAD=1;LARP_OVERLAY_THREAD=1;LARP_CHAIN_PRIO=title;LARP_LOCK_BOOST=1;LARP_CORES=smt;LARP_XLATE_PLACE=slow-first;LARP_NO_BOOST=1;LARP_ARENA_KEEP=256;LARP_HOST_DEDUPE=1;LARP_EXEC_HELP=1;LARP_COPY_FAST=1;LARP_VIEW_LEAKS=1;LARP_VIEW_FINISH_GUARD=1;LARP_AUDIO_MIX_UNLOCK=1;LARP_APU_AHEAD=1;LARP_DSP_AHEAD=1;LARP_MADE_YIELD=1;LARP_CARD_MARKS=lists;LARP_MESH_WARM=1;LARP_PIPE_SKIP=wide;LARP_COMPILE_ASYNC=1;LARP_INPLACE=1;LARP_MOUSE_THREAD=1;LARP_MENU=imgui;LARP_AUDIO_HELPER=fast;LARP_WARM=used;LARP_BACKBUFFER_BUDGET=fit;LARP_DRIVER_CACHE_TRIM=1;LARP_COPY_SLABS=1;LARP_ONE_MAKER=1;LARP_BUFFER_AHEAD=1;LARP_PLANE_COMPOSITE=1;LARP_HEAP_COPY_COMPACT=1";
@@ -1000,8 +1000,8 @@ partial class MainForm : Form {
         cVer.SelectedIndexChanged += (s, e) => { if (cVer.SelectedIndex < verDirs.Count) SwitchVersion(verDirs[cVer.SelectedIndex]); };
         if (verDirs.Count == 0) cVer.Items.Add("— сборка не установлена —");
         home.Controls.Add(cVer);
-        updBtn = new GlowButton { Text = "Обновить лончер", Glyph = "\uE895", Primary = false, Font = UI.F(10f, FontStyle.Bold), Sub = "", Location = new Point(588, 606), Size = new Size(432, 52), BackColor = UI.Bg, Visible = false };
-        updBtn.Click += (s, e) => SelfUpdate(); home.Controls.Add(updBtn);
+        updBtn = new UpdatePill { Text = "Обновить", Location = new Point(1120 - 92 - 8 - 136, 0), Size = new Size(136, 36) };
+        updBtn.Click += (s, e) => SelfUpdate(); Controls.Add(updBtn);  // 1.3.1: in the title bar, like Telegram's, not on the home page
         home.Controls.Add(new Label { Text = "Сейвы общие для всех версий: " + Path.GetFileName(dataDir == Path.Combine(homeDir, "data") ? homeDir + "\\data" : dataDir), Font = UI.LF(9f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = true, Location = new Point(590, 624) });
 
         var gp = pages[1]; gp.Header("Графика", "Разрешение, DLSS и детали заметно влияют на FPS в Bandaid и VODKA; в Larp почти нет — там упор в процессор.");
@@ -1628,8 +1628,13 @@ partial class MainForm : Form {
             foreach (var part in v.Split('|')[0].Split(',')) if (part.Trim().Equals(k, StringComparison.OrdinalIgnoreCase)) { hit.Add("«" + row[1] + "»"); break; }
         }
         return hit.Count == 0 ? null : string.Join(", ", hit.ToArray());
-    }    // ---- the launcher updating itself from its GitHub releases: the zip's exe in place of its own, or, installed from the .msi, the next .msi ----
-    GlowButton updBtn; string updVersion, updUrl, updSha, updMsiUrl, updMsiSha; public string UpdatedFrom, UpdateFailed; public bool AutoUpdate;
+    }    // ---- the launcher updating itself from its GitHub releases, the way Telegram does: the new version is downloaded and its SHA-256
+    // checked in the background, then «Обновить» in the title bar swaps it in and restarts at once (the zip's exe in place of its own;
+    // installed from the .msi, the next .msi). No question pops up: the button waits until it is pressed ----
+    UpdatePill updBtn; ToolTip updTip; Timer updTimer;
+    string updVersion, updReady; bool updMsi, updChecking;  // updReady: the unpacked release folder, or the checked .msi
+    public string UpdatedFrom, UpdateFailed; public bool AutoUpdate;
+    class LauncherRelease { public string Ver, ZipUrl, ZipSha, MsiUrl, MsiSha; }
     static string Str(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : ""; }
     static string GetText(string url) {
         var req = (HttpWebRequest)WebRequest.Create(url);
@@ -1641,44 +1646,85 @@ partial class MainForm : Form {
         if ((self.Equals("KaraLauncher.new.exe", StringComparison.OrdinalIgnoreCase) || self.Equals("KaraLauncher.old.exe", StringComparison.OrdinalIgnoreCase)) && !File.Exists(own)) {
             try { File.Copy(Application.ExecutablePath, own, false); } catch { }  // an update stopped between its two renames: the launcher's name back, from the copy that runs
         } else { try { File.Delete(Path.Combine(homeDir, "KaraLauncher.old.exe")); } catch { } }
-        bool asked = AutoUpdate;
+        CleanUpdateDownloads();
+        StartUpdateCheck();
+        if (updTimer == null) { updTimer = new Timer { Interval = 3 * 60 * 60 * 1000 }; updTimer.Tick += (s, e) => StartUpdateCheck(); updTimer.Start(); }  // left open for days, it still finds the next one
+    }
+    void StartUpdateCheck() {
+        if (updChecking || IsDisposed) return;
+        updChecking = true;
+        bool asked = AutoUpdate, msi = InstalledByMsi(); string haveVer = updVersion, haveReady = updReady;
         var th = new System.Threading.Thread(() => {
-            string said = null;
+            string said = null, ready = null; LauncherRelease rel = null;
             for (int attempt = 1; ; attempt++) {  // --update tries three times, 10 s apart: a network that comes up late
-                try { said = LookForUpdate(); break; }
-                catch (Exception ex) { said = "Не удалось проверить обновление лончера: " + ex.Message; if (!asked || attempt >= 3) break; System.Threading.Thread.Sleep(10000); }
+                try {
+                    rel = LatestRelease(msi, out said);
+                    if (rel != null) ready = rel.Ver == haveVer && haveReady != null && (File.Exists(haveReady) || Directory.Exists(haveReady)) ? haveReady : PrepareUpdate(rel, msi);
+                    break;
+                } catch (Exception ex) { rel = null; ready = null; said = "Не удалось проверить обновление лончера: " + ex.Message; if (!asked || attempt >= 3) break; System.Threading.Thread.Sleep(10000); }
             }
-            if (asked && said != null) { try { BeginInvoke((Action)(() => { status.Text = said; })); } catch { } }
+            try {
+                BeginInvoke((Action)(() => {
+                    updChecking = false;
+                    if (rel != null && ready != null) UpdateReady(rel.Ver, ready, ready.EndsWith(".msi", StringComparison.OrdinalIgnoreCase));
+                    else if (asked && said != null) status.Text = said;
+                }));
+            } catch { }
         });
         th.IsBackground = true; th.Start();
-    }    // the latest release, offered when it is newer and has this release's package with a checksum: null then, else what --update says
-    string LookForUpdate() {
+    }
+    // the latest release when it is newer and has this release's package with a checksum; else null, and said tells why
+    LauncherRelease LatestRelease(bool msi, out string said) {
+        said = null;
         ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
         var rel = new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(GetText("https://api.github.com/repos/" + Repo + "/releases/latest")) as Dictionary<string, object>;
         string tag = Str(rel, "tag_name").TrimStart('v', 'V');
         Version have = new Version(LauncherVersion), got;
-        if (!Version.TryParse(tag, out got) || got <= have) return "Обновлений нет: Kara Launcher " + LauncherVersion + " — последняя версия.";
-        string url = null, sha = null, sums = null, msiUrl = null, msiSha = null, zipName = "KaraLauncher-" + tag + ".zip", msiName = "KaraLauncher-" + tag + ".msi";
+        if (!Version.TryParse(tag, out got) || got <= have) { said = "Обновлений нет: Kara Launcher " + LauncherVersion + " — последняя версия."; return null; }
+        var r = new LauncherRelease { Ver = tag };
+        string sums = null, zipName = "KaraLauncher-" + tag + ".zip", msiName = "KaraLauncher-" + tag + ".msi";
         object assetsObj; rel.TryGetValue("assets", out assetsObj);
         var assets = assetsObj as System.Collections.IEnumerable;
         if (assets != null) foreach (var o in assets) {
             var a = o as Dictionary<string, object>; string name = Str(a, "name");
             if (name == "SHA256SUMS.txt") sums = Str(a, "browser_download_url");
-            bool zip = string.Equals(name, zipName, StringComparison.OrdinalIgnoreCase), msi = string.Equals(name, msiName, StringComparison.OrdinalIgnoreCase);
-            if (!zip && !msi) continue;  // this release's own packages only
+            bool zip = string.Equals(name, zipName, StringComparison.OrdinalIgnoreCase), isMsi = string.Equals(name, msiName, StringComparison.OrdinalIgnoreCase);
+            if (!zip && !isMsi) continue;  // this release's own packages only
             var dm = Regex.Match(Str(a, "digest"), "^sha256:([0-9a-fA-F]{64})$"); string dg = dm.Success ? dm.Groups[1].Value.ToLowerInvariant() : null;
-            if (zip) { url = Str(a, "browser_download_url"); sha = dg; } else { msiUrl = Str(a, "browser_download_url"); msiSha = dg; }
+            if (zip) { r.ZipUrl = Str(a, "browser_download_url"); r.ZipSha = dg; } else { r.MsiUrl = Str(a, "browser_download_url"); r.MsiSha = dg; }
         }
-        if (((url != null && sha == null) || (msiUrl != null && msiSha == null)) && sums != null) {
+        if (((r.ZipUrl != null && r.ZipSha == null) || (r.MsiUrl != null && r.MsiSha == null)) && sums != null) {
             string text = GetText(sums);
-            var m = Regex.Match(text, @"(?im)^([0-9a-f]{64})\s+\*?" + Regex.Escape(zipName) + @"\s*$"); if (url != null && sha == null && m.Success) sha = m.Groups[1].Value.ToLowerInvariant();
-            m = Regex.Match(text, @"(?im)^([0-9a-f]{64})\s+\*?" + Regex.Escape(msiName) + @"\s*$"); if (msiUrl != null && msiSha == null && m.Success) msiSha = m.Groups[1].Value.ToLowerInvariant();
+            var m = Regex.Match(text, @"(?im)^([0-9a-f]{64})\s+\*?" + Regex.Escape(zipName) + @"\s*$"); if (r.ZipUrl != null && r.ZipSha == null && m.Success) r.ZipSha = m.Groups[1].Value.ToLowerInvariant();
+            m = Regex.Match(text, @"(?im)^([0-9a-f]{64})\s+\*?" + Regex.Escape(msiName) + @"\s*$"); if (r.MsiUrl != null && r.MsiSha == null && m.Success) r.MsiSha = m.Groups[1].Value.ToLowerInvariant();
         }
-        if (sha == null) url = null;
-        if (msiSha == null) msiUrl = null;
-        if (url == null && !(msiUrl != null && InstalledByMsi())) return "Kara Launcher " + tag + " вышел без пакета с контрольной суммой: вслепую не ставлю.";  // nothing is installed blind
-        BeginInvoke((Action)(() => { updMsiUrl = msiUrl; updMsiSha = msiSha; OfferLauncherUpdate(tag, url, sha); }));
-        return null;
+        if (r.ZipSha == null) r.ZipUrl = null;
+        if (r.MsiSha == null) r.MsiUrl = null;
+        if (r.ZipUrl == null && !(r.MsiUrl != null && msi)) { said = "Kara Launcher " + tag + " вышел без пакета с контрольной суммой: вслепую не ставлю."; return null; }  // nothing is installed blind
+        return r;
+    }
+    // the release's package in downloads\, checked, the zip unpacked: the button appears only when all this is done
+    string PrepareUpdate(LauncherRelease r, bool msi) {
+        string dl = Path.Combine(homeDir, "downloads"); Directory.CreateDirectory(dl);
+        if (msi && r.MsiUrl != null) { string m = Path.Combine(dl, "KaraLauncher-" + r.Ver + ".msi"); Grab(r.MsiUrl, m, r.MsiSha); return m; }
+        string zip = Path.Combine(dl, "KaraLauncher-" + r.Ver + ".zip"); Grab(r.ZipUrl, zip, r.ZipSha);
+        string x = Path.Combine(dl, "KaraLauncher-" + r.Ver); if (Directory.Exists(x)) Directory.Delete(x, true);
+        ZipFile.ExtractToDirectory(zip, x);
+        string root = File.Exists(Path.Combine(x, @"KaraLauncher\KaraLauncher.exe")) ? Path.Combine(x, "KaraLauncher") : x;
+        if (!File.Exists(Path.Combine(root, "KaraLauncher.exe"))) throw new Exception("в архиве нет KaraLauncher.exe");
+        return root;
+    }
+    // quiet, unlike a build's download: nothing in the status line while it runs
+    static void Grab(string url, string path, string sha) {
+        if (File.Exists(path) && Sha256(path) == sha) return;
+        string part = path + ".part";
+        var req = (HttpWebRequest)WebRequest.Create(url);
+        req.UserAgent = "KaraLauncher/" + LauncherVersion; req.AllowAutoRedirect = true; req.Timeout = 30000; req.ReadWriteTimeout = 60000;
+        using (var resp = req.GetResponse()) using (var src = resp.GetResponseStream()) using (var dst = File.Create(part)) src.CopyTo(dst);
+        string h = Sha256(part);
+        if (h != sha) { try { File.Delete(part); } catch { } throw new Exception("контрольная сумма нового Kara Launcher не совпала (" + h.Substring(0, 12) + "…), файл удалён"); }
+        if (File.Exists(path)) File.Delete(path);
+        File.Move(part, path);
     }
     // put here by the .msi: its registry value names this folder (a portable copy elsewhere updates itself as before)
     bool InstalledByMsi() {
@@ -1689,47 +1735,35 @@ partial class MainForm : Form {
             }
         } catch { return false; }
     }
-    void OfferLauncherUpdate(string ver, string url, string sha) {
-        updVersion = ver; updUrl = url; updSha = sha;
-        if (updBtn != null) { updBtn.Text = "Обновить лончер до " + ver; updBtn.Sub = "сейчас " + LauncherVersion; updBtn.Visible = true; updBtn.BringToFront(); updBtn.Invalidate(); }
-        if (AutoUpdate) { SelfUpdate(); return; }  // --update: no question
-        if (!installing) status.Text = "Вышел Kara Launcher " + ver + ": кнопка «Обновить лончер» справа внизу.";
-        string skip = Path.Combine(homeDir, "kara-launcher-skip.txt");
-        try { if (File.Exists(skip) && File.ReadAllText(skip).Trim() == ver) return; } catch { }
-        if (installing || asking || GameRunning()) return;
-        if (MessageBox.Show(this, "Вышла новая версия Kara Launcher: " + ver + " (у тебя " + LauncherVersion + ").\n\nОбновить сейчас? Лончер скачает её с GitHub, сверит контрольную сумму и перезапустится. Сборки, сейвы и настройки останутся.\n\n«Нет» — не спрашивать про эту версию (кнопка обновления останется на главной).", "Kara Launcher", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes) SelfUpdate();
-        else { try { File.WriteAllText(skip, ver); } catch { } }
+    void UpdateReady(string ver, string ready, bool msi) {
+        bool fresh = ver != updVersion;
+        updVersion = ver; updReady = ready; updMsi = msi;
+        if (updTip == null) updTip = new ToolTip { InitialDelay = 300 };
+        updTip.SetToolTip(updBtn, "Kara Launcher " + ver + " уже скачан и проверен (у тебя " + LauncherVersion + ").\nНажми — лончер перезапустится новой версией. Сборки, сейвы и настройки останутся.");
+        updBtn.Appear();
+        if (AutoUpdate) { SelfUpdate(); return; }  // --update: at once
+        if (fresh && !installing && !asking) status.Text = "Kara Launcher " + ver + " готов: нажми «Обновить» вверху справа.";
     }
     void SelfUpdate() {
-        if ((updUrl == null && updMsiUrl == null) || installing) return;
-        if (GameRunning()) { status.Text = "Сначала закрой игру, потом «Обновить лончер»."; return; }
-        installing = true; SetInstallButtons(false); updBtn.Enabled = false; updBtn.Invalidate(); ShowPage(0);
-        string ver = updVersion, url = updUrl, sha = updSha, msiUrl = updMsiUrl, msiSha = updMsiSha;
-        var th = new System.Threading.Thread(() => {
-            string err = null;
-            try { if (msiUrl != null && InstalledByMsi()) DoMsiUpdate(ver, msiUrl, msiSha); else DoSelfUpdate(ver, url, sha); } catch (Exception ex) { err = ex.Message; }
-            try {
-                BeginInvoke((Action)(() => {
-                    if (err == null) { Application.Exit(); return; }  // the new launcher has started, or the installer starts it
-                    installing = false; SetInstallButtons(true); updBtn.Enabled = true; updBtn.Invalidate();
-                    status.Text = "Обновление не удалось: " + err;
-                    MessageBox.Show(this, "Обновление лончера не удалось:\n\n" + err, "Kara Launcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }));
-            } catch { }
-        });
-        th.IsBackground = true; th.Start();
-    }    void DoSelfUpdate(string ver, string url, string sha) {
-        if (url == null) throw new Exception("у релиза нет пакета KaraLauncher-" + ver + ".zip");
-        ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
-        string dl = Path.Combine(homeDir, "downloads"); Directory.CreateDirectory(dl);
-        string zip = Path.Combine(dl, "KaraLauncher-" + ver + ".zip");
-        Fetch(url, zip, sha, "Kara Launcher " + ver);
-        string x = Path.Combine(dl, "KaraLauncher-" + ver); if (Directory.Exists(x)) Directory.Delete(x, true);
-        Say("Распаковываю Kara Launcher " + ver + "…");
-        ZipFile.ExtractToDirectory(zip, x);
-        string root = File.Exists(Path.Combine(x, @"KaraLauncher\KaraLauncher.exe")) ? Path.Combine(x, "KaraLauncher") : x;
+        if (updReady == null || updBtn.Busy) return;
+        if (installing) { ShowPage(0); status.Text = "Дождись конца установки сборки, потом «Обновить»."; return; }
+        if (GameRunning()) { ShowPage(0); status.Text = "Сначала закрой игру, потом «Обновить»."; return; }
+        if (!File.Exists(updReady) && !Directory.Exists(updReady)) {  // someone cleaned downloads\: fetch it again, the button comes back when it is ready
+            updReady = null; updBtn.Visible = false; ShowPage(0); status.Text = "Обновление пропало из папки downloads — скачиваю заново…"; StartUpdateCheck(); return;
+        }
+        updBtn.Busy = true; updBtn.Refresh(); installing = true; SetInstallButtons(false);
+        try {
+            if (updMsi) ApplyMsi(updVersion, updReady); else ApplyZip(updVersion, updReady);
+            Hide(); Application.Exit();  // the new launcher is starting: it waits for this one to let go of the folder
+        } catch (Exception ex) {
+            installing = false; SetInstallButtons(true); updBtn.Busy = false; updBtn.Invalidate();
+            ShowPage(0); status.Text = "Обновление не удалось: " + ex.Message;
+            MessageBox.Show(this, "Обновление лончера не удалось:\n\n" + ex.Message, "Kara Launcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+    void ApplyZip(string ver, string root) {
         string fresh = Path.Combine(root, "KaraLauncher.exe");
-        if (!File.Exists(fresh)) throw new Exception("в архиве нет KaraLauncher.exe");
+        if (!File.Exists(fresh)) throw new Exception("в пакете нет KaraLauncher.exe");
         string exe = Application.ExecutablePath, old = Path.Combine(homeDir, "KaraLauncher.old.exe"), staged = Path.Combine(homeDir, "KaraLauncher.new.exe");
         File.Copy(fresh, staged, true);  // whole beside it first: then only two renames, each undone if the next fails
         if (File.Exists(old)) File.Delete(old);
@@ -1741,25 +1775,18 @@ partial class MainForm : Form {
         }
         string fonts = Path.Combine(root, "fonts");
         if (Directory.Exists(fonts)) { Directory.CreateDirectory(Path.Combine(homeDir, "fonts")); foreach (var f in Directory.GetFiles(fonts)) { try { File.Copy(f, Path.Combine(Path.Combine(homeDir, "fonts"), Path.GetFileName(f)), true); } catch { } } }
-        try { Directory.Delete(x, true); } catch { }
-        Say("Kara Launcher " + ver + " установлен, перезапускаю…");
         try { Process.Start(new ProcessStartInfo(exe, "--updated " + LauncherVersion) { UseShellExecute = false, WorkingDirectory = homeDir }); }
         catch { try { File.Move(exe, staged); File.Move(old, exe); } catch { } throw; }
     }
     // installed from the .msi: the next .msi upgrades it (Windows' list of programs shows the new version), then starts it.
     // A small PowerShell waits for this launcher to close, runs the installer with a progress bar only, and starts the launcher again
-    void DoMsiUpdate(string ver, string url, string sha) {
-        ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
-        string dl = Path.Combine(homeDir, "downloads"); Directory.CreateDirectory(dl);
-        string msi = Path.Combine(dl, "KaraLauncher-" + ver + ".msi");
-        Fetch(url, msi, sha, "Kara Launcher " + ver);
-        string home = Path.GetFullPath(homeDir).TrimEnd('\\'), exe = Path.Combine(home, "KaraLauncher.exe"), log = Path.Combine(dl, "KaraLauncher-" + ver + "-msi.log");
+    void ApplyMsi(string ver, string msi) {
+        string dl = Path.GetDirectoryName(msi), home = Path.GetFullPath(homeDir).TrimEnd('\\'), exe = Path.Combine(home, "KaraLauncher.exe"), log = Path.Combine(dl, "KaraLauncher-" + ver + "-msi.log");
         Func<string, string> q = t => "'" + t.Replace("'", "''") + "'";
         string ps = "$ErrorActionPreference='SilentlyContinue'; Wait-Process -Id " + Process.GetCurrentProcess().Id + " -Timeout 60; "
             + "$p = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\\msiexec.exe') -ArgumentList @('/i', ('\"' + " + q(msi) + " + '\"'), '/passive', '/norestart', '/l*v', ('\"' + " + q(log) + " + '\"'), ('INSTALLFOLDER=\"' + " + q(home) + " + '\"')) -Wait -PassThru; "
             + "$c = $p.ExitCode; if ($c -eq 0 -or $c -eq 3010) { Start-Process -FilePath " + q(exe) + " -ArgumentList '--updated " + LauncherVersion + "' -WorkingDirectory " + q(home) + " } "
             + "else { Start-Process -FilePath " + q(exe) + " -ArgumentList ('--update-failed ' + $c) -WorkingDirectory " + q(home) + " }";
-        Say("Kara Launcher " + ver + ": запускаю установщик, лончер закроется и откроется снова…");
         var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
             "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(ps)));
         psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.WorkingDirectory = dl;
@@ -1773,13 +1800,70 @@ partial class MainForm : Form {
         tm.Tick += (s, e) => { tm.Stop(); tm.Dispose(); try { File.Delete(Path.Combine(homeDir, "KaraLauncher.old.exe")); } catch { } };
         tm.Start();
     }
+    // what earlier updates left in downloads\: packages of this version or older (installer logs stay)
+    void CleanUpdateDownloads() {
+        try { File.Delete(Path.Combine(homeDir, "kara-launcher-skip.txt")); } catch { }  // 1.3.0 and older: "don't ask about this version"
+        try {
+            string dl = Path.Combine(homeDir, "downloads"); if (!Directory.Exists(dl)) return;
+            var have = new Version(LauncherVersion);
+            foreach (var p in Directory.GetFileSystemEntries(dl, "KaraLauncher-*")) {
+                var m = Regex.Match(Path.GetFileName(p), @"^KaraLauncher-(\d+(?:\.\d+){1,3})(?:\.zip|\.msi)?(?:\.part)?$", RegexOptions.IgnoreCase);
+                Version v; if (!m.Success || !Version.TryParse(m.Groups[1].Value, out v) || v > have) continue;
+                try { if (Directory.Exists(p)) Directory.Delete(p, true); else File.Delete(p); } catch { }
+            }
+        } catch { }
+    }
     static bool GameRunning() {
         foreach (var n in new[] { "vodka", "bandaid", "larp", "larp-kara" })
             foreach (var p in Process.GetProcessesByName(n)) {
                 try { if (!p.HasExited) return true; } catch { return true; }  // one that has exited but whose teardown hangs in the driver no longer counts
             }
         return false;
-    }    // ---- the first run: the game's folder, the card, the first build; the exe's own place ----
+    }
+    // the title bar's «Обновить», shown once the new launcher is downloaded and checked: always in sight, whatever page is open
+    class UpdatePill : Smooth {
+        public bool Busy; readonly Anim inA; readonly Timer pulse = new Timer { Interval = 40 };
+        protected override bool Fades { get { return true; } }
+        public UpdatePill() {
+            Cursor = Cursors.Hand; BackColor = UI.Bg; Visible = false; inA = new Anim(this, 380);
+            pulse.Tick += (s, e) => { var f = FindForm(); if (Visible && !Busy && f != null && f.Visible && f.WindowState != FormWindowState.Minimized) Invalidate(); };
+        }
+        public void Appear() {
+            if (Visible) { Invalidate(); return; }
+            inA.Set(0); Visible = true; BringToFront(); inA.Go(1);
+            if (!Anim.Off) pulse.Start();
+        }
+        protected override void Dispose(bool d) { if (d) pulse.Dispose(); base.Dispose(d); }
+        protected override void OnPaint(PaintEventArgs e) {
+            var g = e.Graphics; UI.Hq(g); g.Clear(BackColor); g.ScaleTransform(UI.S, UI.S);
+            float hv = UI.Ease(hovA.V), iv = Anim.Off ? 1f : UI.Ease(inA.V);
+            float breathe = Anim.Off || Busy ? 0f : (float)(0.5 + 0.5 * Math.Sin(Environment.TickCount / 1000.0 * Math.PI * 2 / 2.4));
+            const float m = 4f;
+            float h = LH - 2 * m, w = (LW - 2 * m) * (0.82f + 0.18f * iv);
+            var r = new RectangleF((LW - w) / 2, m, w, h);
+            for (int i = (int)m; i > 0; i--) {  // a soft glow that breathes, brighter under the mouse
+                int ga = (int)((8f + 14f * breathe + 22f * hv) * (m - i + 1) / m * iv);
+                using (var p = UI.Round(RectangleF.Inflate(r, i, i), h / 2 + i)) using (var b = new SolidBrush(Color.FromArgb(Math.Min(255, ga), UI.Accent))) g.FillPath(b, p);
+            }
+            int al = (int)(255 * iv);
+            using (var p = UI.Round(r, h / 2)) {
+                Color a = UI.Accent, b2 = UI.Accent2;
+                if (Busy) { a = UI.Mix(a, UI.Card2, 0.45f); b2 = UI.Mix(b2, UI.Card2, 0.45f); }
+                else if (down) { a = UI.Mix(a, Color.Black, 0.15f); b2 = UI.Mix(b2, Color.Black, 0.15f); }
+                else { a = UI.Mix(a, Color.White, 0.14f * hv); b2 = UI.Mix(b2, Color.White, 0.14f * hv); }
+                using (var lb = new LinearGradientBrush(r, Color.FromArgb(al, a), Color.FromArgb(al, b2), LinearGradientMode.Horizontal)) g.FillPath(lb, p);
+                using (var hl = new LinearGradientBrush(r, Color.FromArgb((int)(55 * iv), Color.White), Color.FromArgb(0, Color.White), LinearGradientMode.Vertical)) g.FillPath(hl, p);
+            }
+            Color fg = Color.FromArgb(al, 20, 10, 18);
+            string t = Busy ? "Обновляю…" : Text;
+            using (var f = UI.F(9.5f, FontStyle.Bold)) using (var fi = UI.Icon(10.5f)) {
+                float tw = g.MeasureString(t, f).Width, iw = 20f, x = r.X + (r.Width - iw - tw) / 2;
+                UI.Text(g, "", fi, fg, new RectangleF(x, r.Y, iw, r.Height), StringAlignment.Center);
+                UI.Text(g, t, f, fg, new RectangleF(x + iw, r.Y, tw + 4, r.Height));
+            }
+        }
+    }
+    // ---- the first run: the game's folder, the card, the first build; the exe's own place ----
     public bool AutoInstall;  // --install: no question before installing the newest VODKA
     static string gpuName = "GPU"; static bool gpuNvidia;
     static void DetectGpu() {
@@ -2011,5 +2095,97 @@ class KeyCapture : Form {
             case Keys.Oemtilde: return "Grave";
         }
         return null;
+    }
+}
+
+// Questions and messages in the launcher's own look, with Russian buttons: Windows' box names its buttons in the system's language
+// ("Yes" and "No" on an English Windows). Every MessageBox.Show of the launcher lands here: a class of the file's own namespace
+// is found before the one that System.Windows.Forms brings in
+static class MessageBox {
+    public static DialogResult Show(string text) { return KaraBox.Ask(null, text, "Kara Launcher", MessageBoxButtons.OK, MessageBoxIcon.None); }
+    public static DialogResult Show(string text, string caption) { return KaraBox.Ask(null, text, caption, MessageBoxButtons.OK, MessageBoxIcon.None); }
+    public static DialogResult Show(string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon) { return KaraBox.Ask(null, text, caption, buttons, icon); }
+    public static DialogResult Show(IWin32Window owner, string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon) { return KaraBox.Ask(owner, text, caption, buttons, icon); }
+    public static DialogResult Show(string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon, MessageBoxDefaultButton def, MessageBoxOptions options) { return KaraBox.Ask(null, text, caption, buttons, icon); }
+}
+class KaraBox : Form {
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
+    readonly DialogResult first, escape; readonly MessageBoxIcon kind; bool chosen;
+    public static DialogResult Ask(IWin32Window owner, string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon) {
+        var oc = owner as Control;
+        if (oc != null && !oc.IsDisposed && oc.InvokeRequired) return (DialogResult)oc.Invoke((Func<DialogResult>)(() => Ask(owner, text, caption, buttons, icon)));
+        var of = oc == null ? null : oc.FindForm();
+        using (var f = new KaraBox(text, caption, buttons, icon)) {
+            if (of == null || of.IsDisposed || !of.Visible || of.WindowState == FormWindowState.Minimized) {  // nothing to sit on: in the middle of the screen, above the rest
+                f.StartPosition = FormStartPosition.CenterScreen; f.ShowInTaskbar = true; f.TopMost = true; return f.ShowDialog();
+            }
+            f.StartPosition = FormStartPosition.CenterParent; return f.ShowDialog(of);
+        }
+    }
+    KaraBox(string text, string caption, MessageBoxButtons buttons, MessageBoxIcon icon) {
+        float S = UI.S; Func<float, int> P = v => (int)Math.Round(v * S);
+        Text = string.IsNullOrEmpty(caption) ? "Kara Launcher" : caption; kind = icon;
+        FormBorderStyle = FormBorderStyle.None; BackColor = UI.Card; ForeColor = UI.Fg; ShowInTaskbar = false; KeyPreview = true; DoubleBuffered = true; MinimizeBox = false; MaximizeBox = false;
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+        string glyph = null; Color gc = UI.Accent;
+        switch (icon) {
+            case MessageBoxIcon.Question: glyph = ""; break;
+            case MessageBoxIcon.Information: glyph = ""; break;
+            case MessageBoxIcon.Warning: glyph = ""; gc = UI.Accent2; break;
+            case MessageBoxIcon.Error: glyph = ""; gc = Color.FromArgb(255, 96, 96); break;
+        }
+        int W = P(500), tx = P(glyph != null ? 76 : 28);
+        var cap = new Label { Text = Text, Font = UI.LF(8.5f), ForeColor = UI.Muted, BackColor = UI.Card, AutoSize = true, Location = new Point(P(28), P(18)), UseMnemonic = false };
+        cap.MouseDown += Drag; Controls.Add(cap);
+        if (glyph != null) { var ic = new Label { Text = glyph, Font = UI.Icon(20f * S), ForeColor = gc, BackColor = UI.Card, AutoSize = false, Size = new Size(P(40), P(40)), Location = new Point(P(26), P(50)), TextAlign = ContentAlignment.MiddleCenter }; ic.MouseDown += Drag; Controls.Add(ic); }
+        var font = UI.LF(10.5f);
+        var sz = TextRenderer.MeasureText(text ?? "", font, new Size(W - tx - P(28), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl);
+        var body = new Label { Text = text ?? "", Font = font, ForeColor = UI.Fg, BackColor = UI.Card, AutoSize = false, Size = new Size(W - tx - P(28), sz.Height + P(4)), Location = new Point(tx, P(56)), UseMnemonic = false };
+        body.MouseDown += Drag; Controls.Add(body);
+        string[] names; DialogResult[] res;
+        switch (buttons) {
+            case MessageBoxButtons.OKCancel: names = new[] { "ОК", "Отмена" }; res = new[] { DialogResult.OK, DialogResult.Cancel }; escape = DialogResult.Cancel; break;
+            case MessageBoxButtons.YesNo: names = new[] { "Да", "Нет" }; res = new[] { DialogResult.Yes, DialogResult.No }; escape = DialogResult.No; break;
+            case MessageBoxButtons.YesNoCancel: names = new[] { "Да", "Нет", "Отмена" }; res = new[] { DialogResult.Yes, DialogResult.No, DialogResult.Cancel }; escape = DialogResult.Cancel; break;
+            case MessageBoxButtons.RetryCancel: names = new[] { "Повторить", "Отмена" }; res = new[] { DialogResult.Retry, DialogResult.Cancel }; escape = DialogResult.Cancel; break;
+            case MessageBoxButtons.AbortRetryIgnore: names = new[] { "Прервать", "Повторить", "Пропустить" }; res = new[] { DialogResult.Abort, DialogResult.Retry, DialogResult.Ignore }; escape = DialogResult.Abort; break;
+            default: names = new[] { "ОК" }; res = new[] { DialogResult.OK }; escape = DialogResult.OK; break;
+        }
+        first = res[0];
+        int by = body.Bottom + P(26), bh = P(42), x = W - P(24);
+        for (int i = names.Length - 1; i >= 0; i--) {
+            int bw = P(Math.Max(112, 40 + 11 * names[i].Length)); x -= bw;
+            var r = res[i];
+            var b = new GlowButton { Text = names[i], Primary = i == 0, Glow = 0, Glyph = "", Font = UI.F(10.5f, FontStyle.Bold), BackColor = UI.Card, Location = new Point(x, by), Size = new Size(bw, bh) };
+            b.Click += (s, e) => { chosen = true; DialogResult = r; };
+            Controls.Add(b); x -= P(10);
+        }
+        ClientSize = new Size(W, by + bh + P(22));
+        MouseDown += Drag;
+    }
+    void Drag(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); } }
+    protected override void OnHandleCreated(EventArgs e) {
+        base.OnHandleCreated(e);
+        try { int v = 2; DwmSetWindowAttribute(Handle, 33, ref v, 4); int dark = 1; DwmSetWindowAttribute(Handle, 20, ref dark, 4); } catch { }
+    }
+    protected override void OnShown(EventArgs e) {
+        base.OnShown(e); Activate();
+        try {
+            if (kind == MessageBoxIcon.Error) System.Media.SystemSounds.Hand.Play();
+            else if (kind == MessageBoxIcon.Warning) System.Media.SystemSounds.Exclamation.Play();
+            else if (kind == MessageBoxIcon.Information) System.Media.SystemSounds.Asterisk.Play();
+        } catch { }
+    }
+    protected override void OnKeyDown(KeyEventArgs e) {
+        if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) { chosen = true; DialogResult = first; e.Handled = true; }
+        else if (e.KeyCode == Keys.Escape) { chosen = true; DialogResult = escape; e.Handled = true; }
+        base.OnKeyDown(e);
+    }
+    protected override void OnFormClosing(FormClosingEventArgs e) { if (!chosen) DialogResult = escape; base.OnFormClosing(e); }  // Alt+F4 answers as Esc does
+    protected override void OnPaint(PaintEventArgs e) {
+        base.OnPaint(e);
+        using (var pen = new Pen(UI.Line)) e.Graphics.DrawRectangle(pen, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
     }
 }

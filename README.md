@@ -48,13 +48,13 @@
 
 ## Обновления
 
-- **Лончер** при запуске сам проверяет, нет ли новой версии на GitHub. Если есть, он спрашивает, обновиться ли, а на главной появляется кнопка «Обновить лончер до …». Он скачивает релиз и сверяет SHA-256, после чего:
-  - поставленный из `.msi` запускает следующий `.msi` (только полоска прогресса, без вопросов), и в списке программ Windows оказывается новая версия;
-  - `KaraLauncher.exe` без установки заменяет сам себя; прошлый exe лежит рядом как `KaraLauncher.old.exe` до следующего запуска.
+- **Лончер** сам проверяет GitHub при запуске и потом раз в 3 часа. Новую версию он скачивает в фоне и сверяет SHA-256, а когда она готова, справа вверху появляется кнопка «Обновить», как в Telegram. Вопроса нет: обновление ждёт, пока ты нажмёшь. После нажатия:
+  - `KaraLauncher.exe` без установки меняет сам себя и открывается уже новым меньше чем за секунду;
+  - поставленный из `.msi` запускает следующий `.msi` (только полоска прогресса, без вопросов) и открывается через 3–4 секунды, а в списке программ Windows оказывается новая версия.
 
   В обоих случаях лончер потом сам запускается снова. Сборки, сейвы и настройки остаются на месте.
 - **Сборки** — на странице «Сборка», см. выше.
-- Лончеры 1.2.x обновляются до 1.3 сами (из `.zip` релиза). С 1.1.x `KaraLauncher.exe` нужно один раз заменить вручную.
+- Лончеры 1.2.x и 1.3.0 тоже обновляются сами, но по-старому: сначала спрашивают. Кнопка в заголовке есть начиная с 1.3.1. С 1.1.x `KaraLauncher.exe` нужно один раз заменить вручную.
 
 ## Требования
 
@@ -111,7 +111,7 @@ Kara Launcher is a one-window launcher for [VODKA](https://github.com/skuza-oss/
 
 Ready-made RT fixes ship for VODKA 0.6.3 and 0.7.0 and Bandaid 1.0.7 (checked in game on an RTX 4080). For other versions the launcher builds the fix itself when the Windows SDK's `dxc.exe` is there; otherwise the build installs without it and NVIDIA cards get the sky light instead of the full RT light, which does not hang. Larp's fix is built that way and has not been checked in game.
 
-Updates: the launcher checks GitHub on start and offers a newer release; it downloads it and checks its SHA-256. An `.msi` install runs the next `.msi` (progress bar only), so Windows lists the new version; the portable exe replaces itself. Either way the launcher starts again with builds, saves and settings untouched. Launchers 1.2.x update to 1.3 by themselves.
+Updates: the launcher checks GitHub on start and every 3 hours, downloads a newer release in the background and checks its SHA-256; then an «Обновить» (Update) button appears in the title bar, as in Telegram. One click: the portable exe replaces itself and reopens in under a second; an `.msi` install runs the next `.msi` (progress bar only), so Windows lists the new version. Either way builds, saves and settings stay untouched. Launchers 1.2.x and 1.3.0 update by themselves too, asking first.
 
 The «Управление» (Controls) page sets keyboard and mouse or controller only, mouse sensitivity, invert Y, keyboard driving, and rebinds the selected build's keys; it writes VODKA's `bindings.ini` or Bandaid's `controls.ini` in the build's folder.
 
