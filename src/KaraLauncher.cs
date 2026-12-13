@@ -1521,6 +1521,29 @@ partial class MainForm : Form {
         File.WriteAllLines(tmp, lines.ToArray(), new UTF8Encoding(false));
         File.Replace(tmp, path, null);
     }
+    static bool HasSchemeMark(string path) {
+        foreach (var l in File.ReadAllLines(path)) if (l.Trim().StartsWith(SchemeMark, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+    // a scheme's four buttons and its comment line in one write, over the file's lines or over start (a reset): a failure leaves the old file
+    static void WriteVodkaScheme(string path, bool std, string[] start) {
+        var lines = new List<string>(start ?? File.ReadAllLines(path));
+        foreach (var r in VodkaSchemeKeys) {
+            bool done = false;  // as IniSet: the first line of the key takes the value and later ones go
+            for (int i = 0; i < lines.Count; i++) {
+                var t = lines[i].Trim(); if (t.Length == 0 || t[0] == ';' || t[0] == '#') continue;
+                int eq = t.IndexOf('='); if (eq <= 0 || !string.Equals(t.Substring(0, eq).Trim(), r[0], StringComparison.OrdinalIgnoreCase)) continue;
+                if (!done) { lines[i] = r[0] + " = " + (std ? r[2] : r[1]); done = true; } else { lines.RemoveAt(i); i--; }
+            }
+            if (!done) lines.Add(r[0] + " = " + (std ? r[2] : r[1]));
+        }
+        lines.RemoveAll(l => l.Trim().StartsWith(SchemeMark, StringComparison.OrdinalIgnoreCase));
+        int at = 0; while (at < lines.Count && lines[at].TrimStart().StartsWith("#")) at++;
+        lines.Insert(at, SchemeMark + " " + (std ? "Standard" : "Classic"));
+        string tmp = path + ".tmp";
+        File.WriteAllLines(tmp, lines.ToArray(), new UTF8Encoding(false));
+        if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
+    }
     static string VodkaLabel(string key, string label, bool std) { string l; return std && VodkaStdLabels.TryGetValue(key, out l) ? l : label; }
     void ApplyVodkaScheme() {
         string p = BindPath(larpDir); if (p == null || !IsVodka(larpDir)) return;
@@ -1528,8 +1551,7 @@ partial class MainForm : Form {
         try {
             EnsureBindFile(larpDir);
             File.Copy(p, p + ".bak", true);
-            foreach (var r in VodkaSchemeKeys) IniSet(p, r[0], std ? r[2] : r[1]);
-            SetSchemeMark(p, std);
+            WriteVodkaScheme(p, std, null);
             BuildBindRows();
             status.Text = "Схема «" + (std ? "Стандартная" : "Классическая") + "»: Shift — бег, пробел — прыжок, Ctrl — присесть. В игре должна стоять та же схема: Пауза → Настройки → Управление. Прежний файл — " + Path.GetFileName(p) + ".bak";
             bindCard.Desc = status.Text; bindCard.Invalidate();
@@ -1637,7 +1659,7 @@ partial class MainForm : Form {
         reset.Click += (s, e) => {
             string p = BindPath(larpDir); if (p == null) return;
             if (MessageBox.Show(this, "Вернуть клавиши " + VerName(larpDir) + " к раскладке по умолчанию?", "Kara Launcher", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            try { if (File.Exists(p)) File.Copy(p, p + ".bak", true); File.WriteAllText(p, IsVodka(larpDir) ? VodkaDefaultBindings : BandaidBindHeader, new UTF8Encoding(false)); if (IsVodka(larpDir)) { bool std = cScheme.SelectedIndex == 1; if (std) foreach (var r in VodkaSchemeKeys) IniSet(p, r[0], r[2]); SetSchemeMark(p, std); } BuildBindRows(); status.Text = "Клавиши сброшены, прежний файл — " + Path.GetFileName(p) + ".bak"; } catch (Exception ex) { status.Text = ex.Message; }
+            try { if (File.Exists(p)) File.Copy(p, p + ".bak", true); if (IsVodka(larpDir)) WriteVodkaScheme(p, cScheme.SelectedIndex == 1, VodkaDefaultBindings.Split(new[] { "\r\n" }, StringSplitOptions.None)); else File.WriteAllText(p, BandaidBindHeader, new UTF8Encoding(false)); BuildBindRows(); status.Text = "Клавиши сброшены, прежний файл — " + Path.GetFileName(p) + ".bak"; } catch (Exception ex) { status.Text = ex.Message; }
         };
         bindCard.Controls.Add(reset);
         BuildBindRows();
@@ -1695,6 +1717,7 @@ partial class MainForm : Form {
             try {
                 EnsureBindFile(larpDir);
                 string val = kc.Result; bool vd = IsVodka(larpDir);
+                if (vd && cScheme != null && !HasSchemeMark(p)) SetSchemeMark(p, cScheme.SelectedIndex == 1);  // the scheme the page shows stays when a key changes
                 if (!vd && val != "none") { string was = BandaidGet(File.ReadAllLines(p), key); int bar = was == null ? -1 : was.IndexOf('|'); if (bar >= 0) val += " " + was.Substring(bar); }  // Bandaid's "| tap" and the like stay
                 IniSet(p, key, val, vd ? new string[0] : BandaidAliasesOf(key)); bt.Text = KeyText(val);
                 string clash = Clash(p, vd, key, kc.Result);
