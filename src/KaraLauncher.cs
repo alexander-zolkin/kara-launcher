@@ -1504,10 +1504,22 @@ partial class MainForm : Form {
         foreach (var part in v.Split('|')[0].Split(',')) if (part.Trim().Equals(k, StringComparison.OrdinalIgnoreCase)) return true;
         return false;
     }
-    // a file for Standard: Shift on L3, or Space on A without Shift (what the scheme choice writes)
+    // the scheme the file is for: the launcher's own comment line when there is one (written on a choice or a reset), else a guess from the
+    // keys: Standard when L3 has Shift, or A has Space without Shift
+    const string SchemeMark = "# Kara Launcher: pad scheme =";
     static bool VodkaStd(string[] lines, string[] defs) {
+        foreach (var line in lines) { var t = line.Trim(); if (t.StartsWith(SchemeMark, StringComparison.OrdinalIgnoreCase)) return t.Substring(SchemeMark.Length).Trim().StartsWith("Standard", StringComparison.OrdinalIgnoreCase); }
         string a = IniGet(lines, "A") ?? IniGet(defs, "A"), ls = IniGet(lines, "LS") ?? IniGet(defs, "LS");
         return KeyIn(ls, "Shift") || KeyIn(a, "Space") && !KeyIn(a, "Shift");
+    }
+    static void SetSchemeMark(string path, bool std) {
+        var lines = new List<string>(File.ReadAllLines(path));
+        lines.RemoveAll(l => l.Trim().StartsWith(SchemeMark, StringComparison.OrdinalIgnoreCase));
+        int at = 0; while (at < lines.Count && lines[at].TrimStart().StartsWith("#")) at++;  // after the file's own header
+        lines.Insert(at, SchemeMark + " " + (std ? "Standard" : "Classic"));
+        string tmp = path + ".tmp";
+        File.WriteAllLines(tmp, lines.ToArray(), new UTF8Encoding(false));
+        File.Replace(tmp, path, null);
     }
     static string VodkaLabel(string key, string label, bool std) { string l; return std && VodkaStdLabels.TryGetValue(key, out l) ? l : label; }
     void ApplyVodkaScheme() {
@@ -1517,10 +1529,14 @@ partial class MainForm : Form {
             EnsureBindFile(larpDir);
             File.Copy(p, p + ".bak", true);
             foreach (var r in VodkaSchemeKeys) IniSet(p, r[0], std ? r[2] : r[1]);
+            SetSchemeMark(p, std);
             BuildBindRows();
             status.Text = "Схема «" + (std ? "Стандартная" : "Классическая") + "»: Shift — бег, пробел — прыжок, Ctrl — присесть. В игре должна стоять та же схема: Пауза → Настройки → Управление. Прежний файл — " + Path.GetFileName(p) + ".bak";
             bindCard.Desc = status.Text; bindCard.Invalidate();
-        } catch (Exception ex) { status.Text = "Не удалось записать: " + ex.Message; }
+        } catch (Exception ex) {
+            try { BuildBindRows(); } catch { }  // the select shows the file's scheme again
+            status.Text = "Схема не записана: " + ex.Message; bindCard.Desc = status.Text; bindCard.Invalidate();
+        }
     }
     // Bandaid 1.0.7's actions with their default keys (binds.rs ACTIONS: the owner's keymap, used where controls.ini has no line)
     static readonly string[][] BandaidRows = {
@@ -1621,7 +1637,7 @@ partial class MainForm : Form {
         reset.Click += (s, e) => {
             string p = BindPath(larpDir); if (p == null) return;
             if (MessageBox.Show(this, "Вернуть клавиши " + VerName(larpDir) + " к раскладке по умолчанию?", "Kara Launcher", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            try { if (File.Exists(p)) File.Copy(p, p + ".bak", true); File.WriteAllText(p, IsVodka(larpDir) ? VodkaDefaultBindings : BandaidBindHeader, new UTF8Encoding(false)); if (IsVodka(larpDir) && cScheme.SelectedIndex == 1) foreach (var r in VodkaSchemeKeys) IniSet(p, r[0], r[2]); BuildBindRows(); status.Text = "Клавиши сброшены, прежний файл — " + Path.GetFileName(p) + ".bak"; } catch (Exception ex) { status.Text = ex.Message; }
+            try { if (File.Exists(p)) File.Copy(p, p + ".bak", true); File.WriteAllText(p, IsVodka(larpDir) ? VodkaDefaultBindings : BandaidBindHeader, new UTF8Encoding(false)); if (IsVodka(larpDir)) { bool std = cScheme.SelectedIndex == 1; if (std) foreach (var r in VodkaSchemeKeys) IniSet(p, r[0], r[2]); SetSchemeMark(p, std); } BuildBindRows(); status.Text = "Клавиши сброшены, прежний файл — " + Path.GetFileName(p) + ".bak"; } catch (Exception ex) { status.Text = ex.Message; }
         };
         bindCard.Controls.Add(reset);
         BuildBindRows();

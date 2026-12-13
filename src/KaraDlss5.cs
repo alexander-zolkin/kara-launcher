@@ -63,7 +63,7 @@ partial class MainForm {
         else {
             bool signed = D5Info("signed") == "1", older = GpuGen >= 20 && GpuGen < 50;
             desc = "nvngx_dlssnr.dll " + D5Info("version") + (signed && older ? " · оригинал NVIDIA: на RTX " + GpuGen + " не запустится"
-                : (signed ? " · подпись NVIDIA" : older ? " · изменённая" : " · без подписи NVIDIA") + (Rtx50 || older ? " · в игре Insert → DLSS 5" : " · видеокарта не RTX"));
+                : (signed ? " · подпись NVIDIA" : older ? " · изменённая" : " · без подписи NVIDIA") + (GpuGen > 0 ? " · в игре Insert → DLSS 5" : " · видеокарта не RTX"));
             if (cDlss5.SelectedIndex > 0 && cDlss != null && cDlss.SelectedIndex >= 4) desc = "DLSS выключен, а DLSS 5 работает только поверх него: включи DLSS выше.";
             else if (cDlss5.SelectedIndex > 0 && d5FetchErr != null) desc = "OptiScaler не скачался: " + d5FetchErr + ". «Играть» попробует ещё раз.";
             else if (cDlss5.SelectedIndex > 0 && !D5PkgReady()) desc = "OptiScaler для DLSS 5 ещё не скачан: лаунчер скачает его при «Играть».";
@@ -161,10 +161,10 @@ partial class MainForm {
             if (pf != IntPtr.Zero) { Marshal.DestroyStructure(pf, typeof(WtFile)); Marshal.FreeHGlobal(pf); }
         }
     }
-    // the newest NVIDIA RTX generation in the PC (50, 40, 30, 20; 0 = none or unknown): NVIDIA's own model starts only on 50
+    // the newest NVIDIA RTX generation in the PC (60, 50, 40, 30, 20; 1 = an RTX not known here; 0 = none): NVIDIA's own model starts on 50 and newer
     static int? gpuGen;
     static int GpuGen { get { if (gpuGen == null) gpuGen = DetectGpuGen(); return gpuGen.Value; } }
-    static bool Rtx50 { get { return GpuGen == 50; } }
+    static bool Rtx50 { get { return GpuGen >= 50; } }
     static int DetectGpuGen() {
         int best = 0;
         try {
@@ -179,11 +179,12 @@ partial class MainForm {
     static int GpuGenOf(string d) {
         if (string.IsNullOrEmpty(d)) return 0;
         var ic = RegexOptions.IgnoreCase;
+        if (Regex.IsMatch(d, @"RTX\s*60[5-9]0|Rubin", ic)) return 60;
         if (Regex.IsMatch(d, @"RTX\s*50[5-9]0|Blackwell", ic)) return 50;
-        if (Regex.IsMatch(d, @"RTX\s*40[5-9]0|RTX\s*\d{4}\s*Ada", ic)) return 40;
-        if (Regex.IsMatch(d, @"RTX\s*30[5-9]0", ic)) return 30;
-        if (Regex.IsMatch(d, @"RTX\s*20[6-8]0|TITAN\s*RTX", ic)) return 20;
-        return 0;
+        if (Regex.IsMatch(d, @"RTX\s*40[5-9]0|\bAda\b", ic)) return 40;  // GeForce RTX 40, RTX 2000-6000 Ada (SFF) Generation
+        if (Regex.IsMatch(d, @"RTX\s*30[5-9]0|RTX\s*A\d{3,4}\b", ic)) return 30;  // GeForce RTX 30, RTX A500-A6000
+        if (Regex.IsMatch(d, @"RTX\s*20[5-8]0|TITAN\s*RTX|Quadro\s*RTX", ic)) return 20;
+        return Regex.IsMatch(d, @"\bRTX\b", ic) ? 1 : 0;
     }
     // nvngx_dlssnr.dll that RHI downloaded (%LOCALAPPDATA%\RHI\DLSS-NR), the newest; null = none. Only offered in «Импорт DLL», never copied by itself
     static string FindDlss5Model() {
