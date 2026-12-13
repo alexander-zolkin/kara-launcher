@@ -969,7 +969,7 @@ partial class MainForm : Form {
         var close = new GlyphButton("\uE8BB") { Danger = true, Location = new Point(1120 - 46, 0) }; close.Click += (s, e) => Close();
         var min = new GlyphButton("\uE921") { Location = new Point(1120 - 92, 0) }; min.Click += (s, e) => WindowState = FormWindowState.Minimized;
         Controls.Add(close); Controls.Add(min);
-        cap = new Label { Text = "Kara Launcher  ·  " + ver, Font = UI.LF(9f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = true, Location = new Point(SB + 24, 13) };
+        cap = new Label { Text = "Kara Launcher " + LauncherVersion + "  ·  " + ver, Font = UI.LF(9f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = true, Location = new Point(SB + 24, 13) };
         cap.MouseDown += Drag; Controls.Add(cap);
         MouseDown += Drag;
 
@@ -1152,7 +1152,7 @@ partial class MainForm : Form {
     void SwitchVersion(string dir) {
         larpDir = dir; string ver = VerName(dir);
         try { File.WriteAllText(verPath, Path.GetFileName(dir)); } catch { }
-        cap.Text = "Kara Launcher  ·  " + ver; hero.Version = ver; hero.Invalidate();
+        cap.Text = "Kara Launcher " + LauncherVersion + "  ·  " + ver; hero.Version = ver; hero.Invalidate();
         buildCard.Title = BuildTitle(dir); buildCard.Desc = BuildText(dir); buildCard.Invalidate(); UpdateChips(); UpdatePicNote(); BuildBindRows();
         RefreshSession();
         status.Text = IsBandaid(dir) ? "Выбран Bandaid. Сейвы общие; перед запуском лончер копирует их в Saves\\Bandaid-auto." : IsVodka(dir) ? "Выбран VODKA. Сейвы общие; перед запуском лончер копирует их в Saves\\Vodka-auto." : "Выбрана " + ver + ". Сейвы и настройки — общие.";
