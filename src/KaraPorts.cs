@@ -262,8 +262,8 @@ partial class MainForm {
         bool here = have != null && string.Equals(Path.GetFileName(have), r.Port.Prefix + r.Ver, StringComparison.OrdinalIgnoreCase);
         if (ask && have != null && MessageBox.Show(this, r.Port.Name + " " + r.Ver + " уже стоит в папке " + Path.GetFileName(have) + ".\n\n" + (here ? "Поставить заново? Старая папка останется рядом с пометкой .old, клавиши и кэш шейдеров из неё перенесутся." : "Поставить ещё одну копию в папку " + r.Port.Prefix + r.Ver + "? Папка " + Path.GetFileName(have) + " останется как есть, клавиши и кэш возьму из неё."),
             "Kara Launcher", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-        lock (healGate) { if (healCopying) { status.Text = "Секунду: лончер накладывает RT-фикс на сборку. Нажми ещё раз."; return; } installing = true; installCancelled = false; }
         int pi = Array.IndexOf(PortDef.All, r.Port); if (pi >= 0 && cPort.SelectedIndex != pi) cPort.SelectedIndex = pi;
+        lock (healGate) { if (healCopying) { status.Text = "Секунду: лончер накладывает RT-фикс на сборку. Нажми ещё раз."; return; } installing = true; installCancelled = false; }
         installing = true; SetBusy(true); ShowPage(0); status.Text = "Ставлю " + r.Port.Name + " " + r.Ver + "…";
         var th = new System.Threading.Thread(() => {
             string dir = null, err = null, note = "";

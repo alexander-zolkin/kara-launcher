@@ -1813,12 +1813,12 @@ partial class MainForm : Form {
     void SelfUpdate() {
         if (updReady == null || updBtn.Busy) return;
         if (installing) { ShowPage(0); status.Text = "Дождись конца установки сборки, потом «Обновить»."; return; }
-        if (healCopying) { ShowPage(0); status.Text = "Секунду: лончер накладывает RT-фикс на сборку. Нажми ещё раз."; return; }
         if (GameRunning()) { ShowPage(0); status.Text = "Сначала закрой игру, потом «Обновить»."; return; }
         if (!File.Exists(updReady) && !Directory.Exists(updReady)) {  // someone cleaned downloads\: fetch it again, the button comes back when it is ready
             updReady = null; updBtn.Visible = false; ShowPage(0); status.Text = "Обновление пропало из папки downloads — скачиваю заново…"; StartUpdateCheck(); return;
         }
-        updBtn.Busy = true; updBtn.Refresh(); installing = true; SetInstallButtons(false);
+        lock (healGate) { if (healCopying) { ShowPage(0); status.Text = "Секунду: лончер накладывает RT-фикс на сборку. Нажми ещё раз."; return; } installing = true; }  // not in the middle of the heal's copy
+        updBtn.Busy = true; updBtn.Refresh(); SetInstallButtons(false);
         try {
             if (updMsi) ApplyMsi(updVersion, updReady); else ApplyZip(updVersion, updReady);
             try { File.WriteAllText(Path.Combine(Path.Combine(homeDir, "downloads"), "update-pending.txt"), updVersion); } catch { }  // checked by the next start
