@@ -107,13 +107,20 @@ static class OpaquePatch {
 partial class MainForm {
     // ---- «Сборка»: a port and its version from GitHub, installed next to the others with the RT fix, runtimes, keys and shader cache ----
     DarkSelect cPort, cPortVer; GlowButton installBtn; Label portNote; NavItem buildNav;
-    bool installing, fetching; string fetchErr = "";
+    bool installing, fetching; string fetchErr = ""; DateTime fetchAt, foldedAt; Page buildPage;
+    // the RT-fix heal copies into a build only while no game starts or runs, and «Играть» waits for its copy
+    readonly object healGate = new object(); volatile bool healCopying, launching;
+    // a warning on the status line that routine notes (an update ready, new port versions) do not cover for a while
+    DateTime keepNoteUntil;
+    static Process installChild;  // the install's robocopy, PowerShell or dxc: stopped when the window closes in the middle
     readonly Dictionary<string, List<PortRelease>> releases = new Dictionary<string, List<PortRelease>>();
     static readonly string[] RtIds = { "3592426e3e9142d8", "36f04a4ed0ad1d9b", "6d7fe7745ab9c6d8", "b58eb3ca6ee46427", "f22a76fcb967ee59", "41d9434155880e8a", "9ac4b1d124bf5473",
         "a1b20bc47e3c9597", "17829ac71aab4e8d", "e8c962358d862e3f", "afeea48bbb9913ad" };
+    string ParentDir { get { return Path.GetDirectoryName(homeDir) ?? homeDir; } }  // the exe at a drive's root has none: its own folder then
     string GameRoot { get { string b = Path.Combine(homeDir, "builds"); Directory.CreateDirectory(b); return b; } }
 
     void AddPortCard(Page ab) {
+        buildPage = ab;
         var card = new Card { Location = new Point(24, 82), Size = new Size(996, 150), Title = "Установить или обновить порт", TextRight = 590,
             Desc = "Лончер скачает официальный релиз с GitHub, сверит SHA-256, поставит RT-фикс Kara и рантаймы, перенесёт клавиши и кэш шейдеров из прошлой версии. Прошлая версия остаётся в списке." };
         var names = new List<string>(); foreach (var p in PortDef.All) names.Add(p.Name);
@@ -159,25 +166,33 @@ partial class MainForm {
     public void LoadReleasesNow() { foreach (var p in PortDef.All) { try { releases[p.Key] = Gh.Releases(p); } catch { } } FillPortVersions(-1); CheckPortUpdates(); }
     void FetchReleases(bool force) {
         if (fetching) return;
-        fetching = true; fetchErr = ""; FillPortVersions(-1);
+        fetching = true; fetchErr = ""; fetchAt = DateTime.Now; FillPortVersions(-1);
         var dirs = new List<string>(verDirs); string lib = Path.Combine(homeDir, "rtfix"); bool heal = gpuNvidia && !installing;
         var th = new System.Threading.Thread(() => {
             var got = new Dictionary<string, List<PortRelease>>(); var errs = new List<string>();
             foreach (var p in PortDef.All) { try { got[p.Key] = Gh.Releases(p); } catch (Exception ex) { errs.Add(p.Name + ": " + ex.Message); } }
             var healed = new List<string>();
-            if (heal && !AnyGameRunning()) foreach (var d in dirs) { string n = HealRtFix(d, lib); if (n != null) healed.Add(n); }
+            if (heal) foreach (var d in dirs) {
+                string n;  // copied only if no install, start or game has begun meanwhile (checked again right before the copy)
+                try { n = HealRtFix(d, lib, () => { lock (healGate) { if (installing || launching || AnyGameRunning()) return false; healCopying = true; return true; } }); }
+                finally { healCopying = false; }
+                if (n != null) healed.Add(n);
+            }
             try {
                 BeginInvoke((Action)(() => {
                     foreach (var kv in got) releases[kv.Key] = kv.Value;
                     fetching = false; fetchErr = string.Join("; ", errs);
                     if (errs.Count > 0) RetryReleasesLater(); else releaseRetry = 0;
-                    if (healed.Count > 0 && !installing) { RefreshVersionList(larpDir); status.Text = "RT-фикс Kara пришёл из репозитория лончера и наложен: " + string.Join(", ", healed) + ". Полный RT-свет на NVIDIA снова доступен."; }
                     FillPortVersions(-1); CheckPortUpdates(); AfterReleases();
+                    // after the notes of new versions, so this one stays on the status line
+                    if (healed.Count > 0 && !installing) { RefreshVersionList(larpDir); status.Text = "RT-фикс Kara пришёл из репозитория лончера и наложен: " + string.Join(", ", healed) + ". Полный RT-свет на NVIDIA снова доступен."; keepNoteUntil = DateTime.Now.AddMinutes(2); }
                 }));
             } catch { }
         });
         th.IsBackground = true; th.Start();
     }
+    // «Сборка» opened without the lists (offline at the start, GitHub's hourly limit): asked again at once, at most every 30 s
+    void RefetchIfMissing() { if (!App.Headless && !headless && !fetching && !installing && (DateTime.Now - fetchAt).TotalSeconds > 30 && (releases.Count < PortDef.All.Length || fetchErr.Length > 0)) FetchReleases(true); }
     PortDef CurPort { get { return PortDef.All[Math.Max(0, cPort.SelectedIndex)]; } }
     List<PortRelease> CurList { get { List<PortRelease> l; return releases.TryGetValue(CurPort.Key, out l) ? l : null; } }
     PortRelease CurRelease { get { var l = CurList; int i = cPortVer.SelectedIndex; return l != null && i >= 0 && i < l.Count ? l[i] : null; } }
@@ -229,7 +244,7 @@ partial class MainForm {
         if (buildNav != null) { buildNav.Dot = news.Count > 0; buildNav.Invalidate(); }
         if (news.Count == 0) return;
         if (!portJumped) { portJumped = true; if (cPort.SelectedIndex != firstPort) cPort.SelectedIndex = firstPort; else FillPortVersions(0); }  // once: a later refresh does not move the user's pick
-        if (!installing && play.Enabled) status.Text = "Доступно обновление: " + string.Join(", ", news) + " — поставить можно на странице «Сборка».";
+        if (!installing && play.Enabled && DateTime.Now >= keepNoteUntil) status.Text = "Доступно обновление: " + string.Join(", ", news) + " — поставить можно на странице «Сборка».";
     }
     bool AnyGameRunning() {
         foreach (var n in new[] { "larp", "larp-kara", "bandaid", "vodka" }) foreach (var p in Process.GetProcessesByName(n)) { try { if (!p.HasExited) return true; } catch { } }
@@ -270,6 +285,13 @@ partial class MainForm {
     void RefreshVersionList(string select) {
         FindVersions();
         var labels = new List<string>(); foreach (var d in verDirs) labels.Add(VerLabel(d));
+        if (verDirs.Count == 0) {  // the last build's folder went away: the page as on a first run, nothing pointing at the gone folder
+            cVer.Reset(new List<string> { "— сборка не установлена —" }, 0);
+            larpDir = homeDir; cap.Text = "Kara Launcher  ·  нет сборки"; hero.Version = "нет сборки"; hero.Invalidate();
+            buildCard.Title = BuildTitle(homeDir); buildCard.Desc = BuildText(homeDir); buildCard.Invalidate();
+            UpdateChips(); UpdatePicNote(); BuildBindRows(); RefreshSession();
+            return;
+        }
         int at = select == null ? -1 : verDirs.FindIndex(x => string.Equals(x, select, StringComparison.OrdinalIgnoreCase));
         if (at < 0) at = Math.Max(0, verDirs.FindIndex(x => string.Equals(x, larpDir, StringComparison.OrdinalIgnoreCase)));
         cVer.Reset(labels, at);
@@ -359,7 +381,7 @@ partial class MainForm {
         string old = null;
         if (Directory.Exists(dest)) { old = dest + ".old-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"); MoveDir(dest, old); }
         try { MoveDir(tmp, dest); } catch { if (old != null && !Directory.Exists(dest)) MoveDir(old, dest); throw; }
-        note = (rtOk ? "RT-фикс Kara" : "без RT-фикса") + (moved.Length > 0 ? ", " + moved + " из " + VerName(from) : "");
+        note = (rtOk ? "RT-фикс Kara" : gpuNvidia ? "без RT-фикса" : "RT-фикс не нужен") + (moved.Length > 0 ? ", " + moved + " из " + VerName(from) : "");
         return dest;
     }
     static string FindBuildRoot(string dir, string exe, int depth) {
@@ -399,7 +421,7 @@ partial class MainForm {
     static long DirSize(string d) { long s = 0; try { foreach (var f in new DirectoryInfo(d).EnumerateFiles("*", SearchOption.AllDirectories)) s += f.Length; } catch { } return s; }
     static bool Robo(string a, string b) {
         var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "robocopy.exe"), "\"" + a + "\" \"" + b + "\" /E /MT:16 /R:1 /W:1 /NJH /NJS /NFL /NDL /NP") { UseShellExecute = false, CreateNoWindow = true };
-        using (var pr = Process.Start(psi)) { pr.WaitForExit(); return pr.ExitCode < 8; }
+        using (var pr = Process.Start(psi)) { installChild = pr; pr.WaitForExit(); installChild = null; return pr.ExitCode < 8; }
     }
     void Fetch(string url, string path, string sha, string label) {
         if (File.Exists(path) && Sha256(path) == sha) { Say(label + ": архив уже скачан, сумма сходится"); return; }
@@ -448,7 +470,7 @@ partial class MainForm {
             DataReceivedEventHandler add = (s, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
             pr.OutputDataReceived += add; pr.ErrorDataReceived += add;
             long before = DirSize(bin); int tick = 0;
-            pr.Start(); pr.BeginOutputReadLine(); pr.BeginErrorReadLine();
+            pr.Start(); installChild = pr; pr.BeginOutputReadLine(); pr.BeginErrorReadLine();
             while (!pr.WaitForExit(1000)) {
                 if (++tick % 2 == 0) Say("Проверяю и докачиваю рантаймы VODKA (D3D12, DLSS, Streamline, FSR; суммы сверяет её скрипт)… скачано " + Mb(Math.Max(0, DirSize(bin) - before)) + " МБ");
                 if (tick > 1800) { try { pr.Kill(); } catch { } pr.WaitForExit(5000); lock (sb) File.WriteAllText(log, sb.ToString(), new UTF8Encoding(true)); throw new Exception("скрипт VODKA get-runtimes.ps1 не закончил за 30 минут (медленная связь или его остановили), подробности: " + log); }
@@ -474,34 +496,40 @@ partial class MainForm {
     }
     void RetryReleasesLater() { int min = Math.Min(30, 1 << Math.Min(releaseRetry, 5)); releaseRetry++; ScheduleReleases(min * 60000); }
     void ScheduleReleases(int ms) {
-        if (releaseTimer == null) { releaseTimer = new Timer(); releaseTimer.Tick += (s, e) => { releaseTimer.Stop(); ScheduleReleases(3 * 3600 * 1000); if (!installing) FetchReleases(true); }; }
+        if (releaseTimer == null) { releaseTimer = new Timer(); releaseTimer.Tick += (s, e) => { releaseTimer.Stop(); if (installing) { ScheduleReleases(60000); return; } ScheduleReleases(3 * 3600 * 1000); FetchReleases(true); }; }  // in an install: a minute later
         releaseTimer.Stop(); releaseTimer.Interval = ms; releaseTimer.Start();
     }
     // closing the window in the middle of an install asks first (the half-made folder goes with the next install of that version)
     protected override void OnFormClosing(FormClosingEventArgs e) {
         // the game writes its log through the launcher: closed now, the game would lose its output, so the window only folds away
-        if (!headless && e.CloseReason == CloseReason.UserClosing && AnyGameRunning()) { e.Cancel = true; WindowState = FormWindowState.Minimized; status.Text = "Игра ещё идёт: лончер свернулся, а не закрылся — через него пишется журнал игры. Закрыть его можно после игры."; return; }
+        if (!headless && !App.Headless && e.CloseReason == CloseReason.UserClosing && AnyGameRunning()
+            // a second try within a minute asks: a game process stuck in the driver, or one started without the launcher, must not hold it open
+            && ((DateTime.Now - foldedAt).TotalSeconds > 60 || MessageBox.Show(this, "Игра ещё не закрылась (или её процесс завис при выходе). Закрыть лончер всё равно?\n\nЕсли игра на самом деле идёт, она может вылететь: её журнал пишется через лончер.", "Kara Launcher", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)) {
+            e.Cancel = true; foldedAt = DateTime.Now; WindowState = FormWindowState.Minimized; status.Text = "Игра ещё идёт: лончер свернулся, а не закрылся — через него пишется журнал игры. Закрыть его можно после игры."; return; }
         if (installing && !headless && e.CloseReason == CloseReason.UserClosing && MessageBox.Show(this, "Идёт установка сборки. Прервать её и закрыть лончер?\n\nНедоделанная папка уберётся при следующей установке этой версии.", "Kara Launcher", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) { e.Cancel = true; return; }
         base.OnFormClosing(e);
+        if (installing && !e.Cancel) { try { var p = installChild; if (p != null && !p.HasExited) p.Kill(); } catch { } }  // its robocopy, PowerShell or dxc would go on writing into the half-made folder
     }
 
     // ---- RT fixes published after this launcher was built: rtfix/lib of the launcher's repository, each checked against its index.tsv ----
     const string FixRepo = "https://raw.githubusercontent.com/alexander-zolkin/kara-launcher/main/rtfix/lib/";
     static Dictionary<string, string> fixIndex; static DateTime fixIndexAt;
     static readonly object fixLock = new object();
-    static bool FixFor(string sha, string fx) { return File.Exists(fx) || FromBundle(sha, fx) || FromRepo(sha, fx); }
+    static readonly object fixFileLock = new object();  // the heal and an install never write the same fix at once
+    static bool FixFor(string sha, string fx) { lock (fixFileLock) return File.Exists(fx) || FromBundle(sha, fx) || FromRepo(sha, fx); }
     static bool FromRepo(string sha, string to) {
         Dictionary<string, string> ix;
         lock (fixLock) {
             if (fixIndex == null || (DateTime.UtcNow - fixIndexAt).TotalMinutes > 20) {
-                var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); bool ok = false;
                 try {
                     foreach (var line in Gh.Get(FixRepo + "index.tsv", 15000).Split('\n')) {
                         var c = line.TrimEnd('\r').Split('\t');
                         if (c.Length >= 4 && c[0].Length == 64 && c[3].Trim().Length == 64) d[c[0]] = c[3].Trim().ToLowerInvariant();
                     }
-                } catch { }  // offline: no fixes from the repository for a while, nothing else changes
-                fixIndex = d; fixIndexAt = DateTime.UtcNow;
+                    ok = true;
+                } catch { }  // offline: no fixes from the repository for half a minute (an install does not wait on each shader), then asked again
+                fixIndex = d; fixIndexAt = ok ? DateTime.UtcNow : DateTime.UtcNow.AddMinutes(-19.5);
             }
             ix = fixIndex;
         }
@@ -518,17 +546,18 @@ partial class MainForm {
         } catch { try { if (File.Exists(part)) File.Delete(part); } catch { } return false; }
     }
     // --heal-rtfix: what each release-list refresh does for builds installed without the fix, without the window (tests, scripts);
-    // exit 0 = some build got its fix, 1 = nothing to do, 2 = the card is not NVIDIA
+    // exit 0 = some build got its fix, 1 = nothing to do, 2 = the card is not NVIDIA, 3 = a game runs (or another launcher has the folder)
     public int HealHeadless() {
         headless = true; sayLog = Path.Combine(homeDir, "install-cli.log");
         if (!gpuNvidia) { Say("heal: the card is not NVIDIA"); return 2; }
+        if (AnyGameRunning()) { Say("heal: a game is running, nothing done"); return 3; }
         string lib = Path.Combine(homeDir, "rtfix"); int n = 0;
-        foreach (var d in new List<string>(verDirs)) { string h = HealRtFix(d, lib); if (h != null) { Say("heal: " + h + " got the RT fix"); n++; } }
+        foreach (var d in new List<string>(verDirs)) { string h = HealRtFix(d, lib, () => !AnyGameRunning()); if (h != null) { Say("heal: " + h + " got the RT fix"); n++; } }
         Say("heal: " + n + " build(s)"); return n > 0 ? 0 : 1;
     }
     // a build installed without the fix (no ready one for its programs then, nothing to compile one with) gets it once the repository
     // has fixes for all of its programs: checked after each release list, on NVIDIA, never while a game or an install runs
-    static string HealRtFix(string dir, string lib) {
+    static string HealRtFix(string dir, string lib, Func<bool> mayCopy) {
         try {
             string mk = Path.Combine(dir, "kara-rtfix.txt");
             if (!File.Exists(mk) || !File.ReadAllText(mk).TrimStart().StartsWith("none", StringComparison.OrdinalIgnoreCase)) return null;
@@ -544,6 +573,7 @@ partial class MainForm {
                 plan.Add(new KeyValuePair<string, string>(f, fx));
             }
             if (plan.Count == 0) return null;
+            if (mayCopy != null && !mayCopy()) return null;  // a game or an install started meanwhile: the next list refresh tries again
             Directory.CreateDirectory(orig);
             foreach (var kv in plan) { string o = Path.Combine(orig, Path.GetFileName(kv.Key)); if (!File.Exists(o)) File.Copy(kv.Key, o, false); File.Copy(kv.Value, kv.Key, true); }
             File.WriteAllText(mk, "ok " + plan.Count + " шейдеров света и теней с непрозрачными лучами (фикс из репозитория лончера, наложен " + DateTime.Now.ToString("dd.MM.yyyy") + ")\r\n", new UTF8Encoding(false));
@@ -622,7 +652,7 @@ partial class MainForm {
         using (var p = new Process { StartInfo = psi }) {
             DataReceivedEventHandler add = (s, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
             p.OutputDataReceived += add; p.ErrorDataReceived += add;
-            p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine(); p.WaitForExit();
+            p.Start(); installChild = p; p.BeginOutputReadLine(); p.BeginErrorReadLine(); p.WaitForExit();
             lock (sb) err = sb.ToString();
             return p.ExitCode == 0 && File.Exists(dst) && new FileInfo(dst).Length > 0;
         }
