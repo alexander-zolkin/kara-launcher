@@ -15,7 +15,7 @@
    Под каждую сборку с кэшем шейдеров нужно около 6 ГБ (у VODKA 0.7 до 12 ГБ), поэтому выбирай диск с местом.
 2. Запусти лончер. Программа без подписи, поэтому Windows может предупредить: «Подробнее» → «Выполнить в любом случае».
 3. Укажи `game_scarlett_master.exe` в папке дампа игры.
-4. Согласись скачать последнюю VODKA (около 17 МБ и ещё около 200 МБ рантаймов). Другие порты и версии — на странице «Сборка». Можно поставить несколько и переключаться между ними на главной.
+4. В окне «Что поставить?» выбери порт и его версию: по умолчанию предложена свежая VODKA (около 220 МБ вместе с рантаймами). Другие порты и версии можно добавить потом на странице «Сборка», поставить несколько и переключаться между ними на главной.
 5. Нажми «Играть». Первый запуск собирает шейдеры: игра в это время стоит в меню и грузит процессор (на 20-поточном процессоре — от 15 до 20 минут). Дальше до мира меньше минуты.
 
 ## Порт и версия
@@ -27,14 +27,14 @@
 - на NVIDIA накладывает RT-фикс (см. ниже);
 - переносит раскладку клавиш и кэш шейдеров из прошлой версии того же порта (кэш копируется, прошлая версия остаётся рабочей).
 
-Каждая версия встаёт в свою папку (`builds\Vodka-0.7.0`, `builds\Bandaid-1.0.7` …), прошлые остаются в списке на главной. Когда выходит новая версия установленного порта, у пункта «Сборка» появляется точка, а в строке состояния — подсказка.
+Каждая версия встаёт в свою папку (`builds\Vodka-0.7.0`, `builds\Bandaid-1.0.7` …), прошлые остаются в списке на главной. Когда выходит новая версия установленного порта, у пункта «Сборка» появляется точка, а в строке состояния — подсказка. Список версий лончер обновляет при запуске и потом раз в 3 часа (в нём 12 последних стабильных релизов); без связи с GitHub он сам повторяет попытку.
 
 | | VODKA | Bandaid | Larp |
 | --- | --- | --- | --- |
 | Что это | Форк Larp от skuza: плавность, стабильная видеопамять, DLSS Frame Generation через Streamline | Форк Larp от dasidk: много работы снято с процессора, больше FPS в городе | Исходный порт |
 | RT-фикс Kara | Готов для 0.6.3 и 0.7.0, проверен в игре на RTX 4080 | Готов для 1.0.7, проверен в игре | Собирается лончером, если есть `dxc.exe` из Windows SDK; в игре не проверялся |
 
-Для версий, под которые готового фикса ещё нет, лончер собирает его сам, если на ПК есть Windows SDK. Если собрать нечем, сборка ставится без фикса, и на NVIDIA вместо полного RT-света включается «Свет неба»: так RTX 40 не виснет.
+Фиксы для новых версий портов лончер берёт из своего репозитория ([`rtfix/lib`](rtfix/lib/index.tsv)): они появляются там вскоре после релиза порта, и лончер сверяет их SHA-256 по `index.tsv`. Если готового фикса ещё нет, лончер собирает его сам, когда на ПК есть Windows SDK. Если собрать нечем, сборка ставится без фикса и на NVIDIA играет со «Светом неба» (так RTX 40 не виснет), а когда фикс появится в репозитории, лончер наложит его сам: переустанавливать сборку не нужно.
 
 ## Управление
 
@@ -59,7 +59,7 @@
 ## Требования
 
 - Windows 10 или 11, 64 бита; процессор с AVX2.
-- Видеокарта NVIDIA GeForce RTX 20-й серии и новее со свежим драйвером: нужны аппаратный RT (DXR) и Shader Model 6.6. Поддержку Radeon VODKA заявляет с версии 0.7.0; мы её не проверяли.
+- Видеокарта NVIDIA GeForce RTX 20-й серии и новее со свежим драйвером: нужны аппаратный RT (DXR) и Shader Model 6.6. Поддержку Radeon VODKA заявляет с версии 0.7.0; мы её не проверяли. На видеокартах не от NVIDIA лончер по умолчанию выключает DLSS и его генерацию кадров.
 - **Видеопамять: 16 ГБ не обязательно.** На странице «Графика» есть «Профиль консоли»:
   - **Xbox Series X** — для карт на 10 ГБ и больше;
   - **Xbox Series S** — для карт на 6–8 ГБ. Автор VODKA мерил на RTX 3070 8 ГБ с этим профилем в 1080p и DLSS «Качество»: пик видеопамяти 6–7,5 ГБ, около 33 кадров в секунду.
@@ -106,10 +106,10 @@ Kara Launcher is a one-window launcher for [VODKA](https://github.com/skuza-oss/
 
 1. From [Releases](https://github.com/alexander-zolkin/kara-launcher/releases/latest) take either `KaraLauncher-<version>.msi` (installs for your user without admin rights, into `%LocalAppData%\Programs\Kara Launcher` or a folder you pick; Start menu and desktop shortcuts) or `KaraLauncher.exe` (no install: put it in a folder of its own, it keeps everything next to itself). Plan about 6 GB per build with its shader cache (up to 12 GB for VODKA 0.7).
 2. Run it (it is unsigned: SmartScreen → More info → Run anyway) and pick `game_scarlett_master.exe` in your game dump.
-3. Agree to download the newest VODKA; other ports and versions install from the «Сборка» (Build) page. You can have several and switch on the home page.
+3. In «Что поставить?» (What to install) pick a port and its version; the newest VODKA is preselected. Other ports and versions install later from the «Сборка» (Build) page; you can have several and switch on the home page.
 4. Press «ИГРАТЬ» (Play). The first start builds shaders for 15–20 minutes while the game waits at its menu; later starts reach the world in under a minute.
 
-Ready-made RT fixes ship for VODKA 0.6.3 and 0.7.0 and Bandaid 1.0.7 (checked in game on an RTX 4080). For other versions the launcher builds the fix itself when the Windows SDK's `dxc.exe` is there; otherwise the build installs without it and NVIDIA cards get the sky light instead of the full RT light, which does not hang. Larp's fix is built that way and has not been checked in game.
+Ready-made RT fixes ship for VODKA 0.6.3 and 0.7.0 and Bandaid 1.0.7 (checked in game on an RTX 4080); fixes for newer port versions are fetched from the repository's `rtfix/lib` and checked against its SHA-256 index, and a build installed without one gets it automatically once it is published. For other versions the launcher builds the fix itself when the Windows SDK's `dxc.exe` is there; otherwise the build installs without it and NVIDIA cards get the sky light instead of the full RT light, which does not hang. Larp's fix is built that way and has not been checked in game.
 
 Updates: the launcher checks GitHub on start and every 3 hours, downloads a newer release in the background and checks its SHA-256; then an «Обновить» (Update) button appears in the title bar, as in Telegram. One click: the portable exe replaces itself and reopens in under a second; an `.msi` install runs the next `.msi` (progress bar only), so Windows lists the new version. Either way builds, saves and settings stay untouched. Launchers 1.2.x and 1.3.0 update by themselves too, asking first.
 
