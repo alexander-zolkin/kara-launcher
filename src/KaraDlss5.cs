@@ -26,7 +26,7 @@ partial class MainForm {
         "Порты сами DLSS 5 не умеют, поэтому лаунчер кладёт рядом с игрой OptiScaler «DLSS 5 Optimised» (открытый мод, GPL-3.0). Когда DLSS 5 выключен, лаунчер его убирает.\n\n" +
         "Модели NVIDIA (nvngx_dlssnr.dll) в лаунчере нет: это файл NVIDIA, лаунчер его не скачивает и не раздаёт. Найди её сам и нажми «Импорт DLL».\n\n" +
         "В игре: Insert — меню OptiScaler, вкладка DLSS 5; F6 — сравнить с DLSS 5 и без. DLSS 5 заметно снижает FPS. Неофициально: NVIDIA и авторы портов это не поддерживают.";
-    DarkSelect cDlss5; Card d5Card; GlowButton d5Import; ToolTip d5Tip; volatile bool d5Fetching;
+    DarkSelect cDlss5; Card d5Card; GlowButton d5Import; ToolTip d5Tip; volatile bool d5Fetching; volatile string d5FetchErr;
     string D5Dir { get { return Path.Combine(homeDir, "dlss5"); } }
     string D5Model { get { return Path.Combine(D5Dir, "nvngx_dlssnr.dll"); } }
     string D5Pkg { get { return Path.Combine(D5Dir, "optiscaler-" + D5Ver); } }
@@ -49,6 +49,7 @@ partial class MainForm {
         d5Card.Controls.Add(cDlss5); d5Card.Controls.Add(d5Import); gp.Controls.Add(d5Card);
         d5Tip = new ToolTip { InitialDelay = 300, AutoPopDelay = 30000 };
         d5Tip.SetToolTip(d5Card, D5Help); d5Tip.SetToolTip(d5Import, D5Help);
+        if (cDlss != null) cDlss.SelectedIndexChanged += (s, e) => UpdateDlss5Card();
         UpdateDlss5Card();
     }
     void UpdateDlss5Card() {
@@ -58,6 +59,9 @@ partial class MainForm {
         else if (!File.Exists(D5Model)) desc = "Для RTX 50, поверх DLSS. Модель nvngx_dlssnr.dll найди сам и импортируй.";
         else {
             desc = "nvngx_dlssnr.dll " + D5Info("version") + (D5Info("signed") == "1" ? " · подпись NVIDIA" : " · без подписи NVIDIA") + (Rtx50 ? " · в игре Insert → DLSS 5" : " · видеокарта не RTX 50");
+            if (cDlss5.SelectedIndex > 0 && cDlss != null && cDlss.SelectedIndex >= 4) desc = "DLSS выключен, а DLSS 5 работает только поверх него: включи DLSS выше.";
+            else if (cDlss5.SelectedIndex > 0 && d5FetchErr != null) desc = "OptiScaler не скачался: " + d5FetchErr + ". «Играть» попробует ещё раз.";
+            else if (cDlss5.SelectedIndex > 0 && !D5PkgReady()) desc = "OptiScaler для DLSS 5 ещё не скачан: лаунчер скачает его при «Играть».";
         }
         d5Card.Desc = desc; d5Card.Invalidate();
     }
@@ -67,6 +71,7 @@ partial class MainForm {
     }
 
     void ImportDlss5() {
+        if (AnyGameRunning()) { MessageBox.Show("Сначала закрой игру: модель DLSS 5 лежит рядом с ней и сейчас занята.", "DLSS 5", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         string f;
         using (var d = new OpenFileDialog { Title = "Модель DLSS 5 от NVIDIA: nvngx_dlssnr.dll", Filter = "Модель DLSS 5 (nvngx_dlssnr.dll)|nvngx_dlssnr.dll|Все DLL (*.dll)|*.dll", CheckFileExists = true, RestoreDirectory = true }) {
             if (d.ShowDialog(this) != DialogResult.OK) return;
@@ -82,9 +87,10 @@ partial class MainForm {
         try {
             Directory.CreateDirectory(D5Dir);
             string part = D5Model + ".part";
-            File.Copy(f, part, true);
-            if (File.Exists(D5Model)) File.Delete(D5Model);
-            File.Move(part, D5Model);
+            try {
+                File.Copy(f, part, true);
+                if (File.Exists(D5Model)) File.Replace(part, D5Model, null); else File.Move(part, D5Model);
+            } finally { try { if (File.Exists(part)) File.Delete(part); } catch { } }
             File.WriteAllText(Path.Combine(D5Dir, "model.txt"), "version=" + ver + "\r\nsigned=" + (signed ? "1" : "0") + "\r\n", new UTF8Encoding(false));
         } catch (Exception ex) {
             MessageBox.Show("Не получилось скопировать DLL: " + ex.Message + "\n\nЕсли игра запущена с DLSS 5, закрой её и попробуй ещё раз.", "DLSS 5", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -137,7 +143,8 @@ partial class MainForm {
             pd = Marshal.AllocHGlobal(d.cbStruct); Marshal.StructureToPtr(d, pd, false);
             if (WinVerifyTrust(new IntPtr(-1), new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE"), pd) != 0) return false;
             var cert = System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(f);
-            return cert.Subject.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0;
+            string cn = new System.Security.Cryptography.X509Certificates.X509Certificate2(cert).GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false) ?? "";
+            return cn.StartsWith("NVIDIA Corporation", StringComparison.OrdinalIgnoreCase);
         } catch { return false; }
         finally {
             if (pd != IntPtr.Zero) { Marshal.DestroyStructure(pd, typeof(WtData)); Marshal.FreeHGlobal(pd); }
@@ -161,7 +168,7 @@ partial class MainForm {
     bool D5PkgReady() { foreach (var n in D5Pkgs) if (!File.Exists(Path.Combine(D5Pkg, n))) return false; return true; }
     void FetchDlss5Pkg() {
         if (d5Fetching || D5PkgReady()) return;
-        d5Fetching = true; UpdateDlss5Card();
+        d5Fetching = true; d5FetchErr = null; UpdateDlss5Card();
         new Thread(() => {
             string err = null;
             try {
@@ -177,7 +184,7 @@ partial class MainForm {
                 Directory.Move(tmp, D5Pkg);
                 try { File.Delete(zip); } catch { }
             } catch (Exception ex) { err = FirstLine(ex.Message); }
-            d5Fetching = false;
+            d5FetchErr = err; d5Fetching = false;
             try { BeginInvoke((Action)(() => { status.Text = err == null ? "OptiScaler для DLSS 5 скачан, можно играть." : "OptiScaler для DLSS 5 не скачался: " + err; UpdateDlss5Card(); })); } catch { }
         }) { IsBackground = true }.Start();
     }
@@ -192,10 +199,12 @@ partial class MainForm {
             if (want && !D5PkgReady()) { FetchDlss5Pkg(); note = "Секунду: лаунчер качает OptiScaler для DLSS 5. Нажми «Играть», когда скачается."; return false; }
             if (!want) { RemoveDlss5(bin); return true; }
             string foreign = PutDlss5(bin, exe);
+            if (foreign != null) RemoveDlss5(bin);  // none of the launcher's files stays half on: the game starts without DLSS 5
             note = foreign != null ? "DLSS 5 не включён: рядом с игрой уже лежит чужой " + foreign + " (другой мод?). Убери его или выключи DLSS 5." : "DLSS 5 включён: Insert в игре — меню OptiScaler.";
         } catch (Exception ex) {
-            note = "DLSS 5 не включён: " + FirstLine(ex.Message);
-            try { RemoveDlss5(bin); } catch { }
+            // its files could not be put or taken away (another program holds one): half there, the game would start with OptiScaler
+            try { RemoveDlss5(bin); note = "DLSS 5 не включён: " + FirstLine(ex.Message); }
+            catch (Exception ex2) { note = "Игра не запущена: не получилось убрать файлы DLSS 5 из папки сборки (" + FirstLine(ex2.Message) + "). Их держит другая программа: закрой её или подожди минуту и нажми «Играть» ещё раз."; return false; }
         }
         return true;
     }
@@ -204,8 +213,9 @@ partial class MainForm {
         var own = ReadD5Mark(bin);
         string proxy = StaticImports(exe).Contains("winmm.dll") ? "winmm.dll" : "dxgi.dll";
         string ini = Path.Combine(bin, "OptiScaler.ini"), off = Path.Combine(bin, D5Off);
+        // ours = listed in kara-dlss5.txt and still the very file put there (size and time); the ini is ours by name (the menu edits it)
         foreach (var n in new[] { proxy, "nvngx.dll_dlssnr.dll", "nvngx_dlssnr.dll", "OptiScaler.ini" })
-            if (File.Exists(Path.Combine(bin, n)) && !own.ContainsKey(n)) return n;
+            if (File.Exists(Path.Combine(bin, n)) && (n == "OptiScaler.ini" ? !own.ContainsKey(n) : !Ours(Path.Combine(bin, n), own))) return n;
         if (!File.Exists(ini) && File.Exists(off)) { File.Move(off, ini); own["OptiScaler.ini"] = "config"; WriteD5Mark(bin, own); }  // the settings of the last time
         foreach (var n in new[] { "winmm.dll", "dxgi.dll" })
             if (n != proxy && Ours(Path.Combine(bin, n), own)) { File.Delete(Path.Combine(bin, n)); own.Remove(n); WriteD5Mark(bin, own); }
@@ -234,13 +244,11 @@ partial class MainForm {
     void RemoveDlss5(string bin) {
         string mark = Path.Combine(bin, D5Mark);
         if (!File.Exists(mark)) return;
-        var own = ReadD5Mark(bin);
-        foreach (var n in new List<string>(own.Keys)) {
-            string p = Path.Combine(bin, n);
-            if (n == "OptiScaler.ini") {
-                if (File.Exists(p)) { string off = Path.Combine(bin, D5Off); if (File.Exists(off)) File.Delete(off); File.Move(p, off); }  // kept for the next time
-            } else if (Ours(p, own)) File.Delete(p);
-        }
+        var own = ReadD5Mark(bin, true);  // unreadable now: an exception, so the mark stays and its files do not turn "foreign"
+        // the DLLs first: if one is held, the ini and the mark stay as they are and the next start tries again
+        foreach (var n in D5Names) if (n != "OptiScaler.ini" && own.ContainsKey(n) && Ours(Path.Combine(bin, n), own)) File.Delete(Path.Combine(bin, n));
+        string ini = Path.Combine(bin, "OptiScaler.ini");
+        if (own.ContainsKey("OptiScaler.ini") && File.Exists(ini)) { string off = Path.Combine(bin, D5Off); if (File.Exists(off)) File.Delete(off); File.Move(ini, off); }  // kept for the next time
         File.Delete(mark);
     }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CreateHardLink(string link, string target, IntPtr sa);
@@ -253,9 +261,11 @@ partial class MainForm {
     }
     static string Stamp(string f) { var fi = new FileInfo(f); return fi.Length + "\t" + fi.LastWriteTimeUtc.Ticks; }
     static bool Ours(string f, Dictionary<string, string> own) { string v; return File.Exists(f) && own.TryGetValue(Path.GetFileName(f), out v) && v == Stamp(f); }
-    static Dictionary<string, string> ReadD5Mark(string bin) {
+    // the only names the launcher ever puts next to the exe: a key outside them in kara-dlss5.txt is never acted on
+    static readonly string[] D5Names = { "winmm.dll", "dxgi.dll", "nvngx.dll_dlssnr.dll", "nvngx_dlssnr.dll", "OptiScaler.ini" };
+    static Dictionary<string, string> ReadD5Mark(string bin, bool strict = false) {
         var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        try { foreach (var l in File.ReadAllLines(Path.Combine(bin, D5Mark))) { int t = l.IndexOf('\t'); if (t > 0 && !l.StartsWith("#")) d[l.Substring(0, t)] = l.Substring(t + 1); } } catch { }
+        try { foreach (var l in File.ReadAllLines(Path.Combine(bin, D5Mark))) { int t = l.IndexOf('\t'); if (t > 0 && !l.StartsWith("#")) d[l.Substring(0, t)] = l.Substring(t + 1); } } catch { if (strict) throw; }
         return d;
     }
     static void WriteD5Mark(string bin, Dictionary<string, string> d) {
@@ -286,11 +296,12 @@ partial class MainForm {
             var b = File.ReadAllBytes(exe); int pe = BitConverter.ToInt32(b, 0x3C);
             int nsec = BitConverter.ToUInt16(b, pe + 6), optSize = BitConverter.ToUInt16(b, pe + 20), opt = pe + 24;
             int dd = opt + (BitConverter.ToUInt16(b, opt) == 0x20b ? 112 : 96), sec = opt + optSize;
+            if (BitConverter.ToUInt32(b, dd - 4) < 2) return res;  // NumberOfRvaAndSizes: no import directory
             uint imp = BitConverter.ToUInt32(b, dd + 8);
             Func<uint, int> off = rva => {
                 for (int i = 0; i < nsec; i++) {
                     int s = sec + i * 40; uint va = BitConverter.ToUInt32(b, s + 12), vs = BitConverter.ToUInt32(b, s + 8), raw = BitConverter.ToUInt32(b, s + 20), rs = BitConverter.ToUInt32(b, s + 16);
-                    if (rva >= va && rva < va + Math.Max(vs, rs)) return (int)(rva - va + raw);
+                    if (rva >= va && rva < va + Math.Max(vs, rs)) return rva - va < rs ? (int)(rva - va + raw) : -1;
                 }
                 return -1;
             };
