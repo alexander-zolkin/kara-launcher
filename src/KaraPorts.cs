@@ -290,7 +290,7 @@ partial class MainForm {
         var labels = new List<string>(); foreach (var d in verDirs) labels.Add(VerLabel(d));
         if (verDirs.Count == 0) {  // the last build's folder went away: the page as on a first run, nothing pointing at the gone folder
             cVer.Reset(new List<string> { "— сборка не установлена —" }, 0);
-            larpDir = homeDir; cap.Text = "Kara Launcher  ·  нет сборки"; hero.Version = "нет сборки"; hero.Invalidate();
+            larpDir = homeDir; cap.Text = "Kara Launcher " + LauncherVersion + "  ·  нет сборки"; hero.Version = "нет сборки"; hero.Invalidate();
             buildCard.Title = BuildTitle(homeDir); buildCard.Desc = BuildText(homeDir); buildCard.Invalidate();
             UpdateChips(); UpdatePicNote(); BuildBindRows(); RefreshSession();
             return;

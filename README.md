@@ -46,6 +46,18 @@
 
 Лончер пишет всё это в файл раскладки самой сборки: `bindings.ini` у VODKA и `controls.ini` у Bandaid, оба лежат в папке сборки. Их можно открыть кнопкой «Открыть файл раскладки» и править вручную. В игре то же самое меняется на лету: F10 → Controls, и лончер потом показывает то, что записано в файле.
 
+## DLSS 5 (RTX 50)
+
+На странице «Графика» есть «DLSS 5 · нейрорендеринг». Это неофициальная возможность: сами порты DLSS 5 не умеют, и NVIDIA для них это не поддерживает.
+
+- **Что нужно:** видеокарта RTX 50, драйвер NVIDIA 616.56 или новее и включённый DLSS (не «Выкл»).
+- **Модели NVIDIA (`nvngx_dlssnr.dll`) в лончере нет.** Это файл NVIDIA, лончер его не скачивает и не раздаёт. Найди его сам и нажми «Импорт DLL». Лончер проверит, что это 64-битная DLL модели, и покажет, подписана ли она NVIDIA. DLL без подписи NVIDIA кто-то изменил (так делают для RTX 20–40): лончер предупредит, а решать тебе.
+- **Как это работает:** при «Вкл» лончер скачивает [OptiScaler «DLSS 5 Optimised»](https://github.com/Skynizz/optiscaler-dlss5) 1.3.0 (GPL-3.0, SHA-256 сверяется) и перед запуском кладёт рядом с exe сборки четыре файла: OptiScaler как `winmm.dll` (для Larp — `dxgi.dll`), `nvngx.dll_dlssnr.dll`, модель и `OptiScaler.ini`. При «Выкл» он убирает ровно эти файлы, а `OptiScaler.ini` с твоими настройками ждёт следующего раза как `OptiScaler.ini.kara-off`. Чужие файлы (например, `winmm.dll` от другого мода) лончер не трогает: тогда DLSS 5 просто не включится, и лончер скажет почему. Если убрать свои файлы не вышло (их держит другая программа), лончер не запускает игру и тоже говорит почему.
+- **Режимы:** «качество» — модель работает до апскейла DLSS каждый кадр; «быстрее» — то же через кадр.
+- **В игре:** Insert — меню OptiScaler, вкладка DLSS 5; F6 — сравнить с DLSS 5 и без. DLSS 5 заметно снижает FPS.
+- **Что проверено:** на RTX 4080 с подставной моделью — в VODKA 0.7.0 и Larp 1.3.0 в игре, в Larp 1.3.1 до титульного экрана. OptiScaler загружается, DLSS и генерация кадров DLSS работают как раньше, меню по Insert открывается, а модель, которая не запустилась, OptiScaler просто пропускает — без вылета и зависаний. Bandaid в игре не проверяли.
+- **Сам DLSS 5 на RTX 50 мы не проверяли**, такой карты у нас нет. Если что-то не так, выключи DLSS 5 и пришли в issue `OptiScaler.log` из папки `bin` сборки.
+
 ## Обновления
 
 - **Лончер** сам проверяет GitHub при запуске и потом раз в 3 часа. Новую версию он скачивает в фоне и сверяет SHA-256, а когда она готова, справа вверху появляется кнопка «Обновить», как в Telegram. Вопроса нет: обновление ждёт, пока ты нажмёшь. После нажатия:
@@ -53,6 +65,7 @@
   - поставленный из `.msi` запускает следующий `.msi` (только полоска прогресса, без вопросов) и открывается через 3–4 секунды, а в списке программ Windows оказывается новая версия.
 
   В обоих случаях лончер потом сам запускается снова. Сборки, сейвы и настройки остаются на месте.
+- **Какая версия у тебя** — написано в заголовке окна: «Kara Launcher 1.4.0 · VODKA 0.7.0» (с 1.4.0).
 - **Сборки** — на странице «Сборка», см. выше.
 - Лончеры 1.2.x и 1.3.0 тоже обновляются сами, но по-старому: сначала спрашивают. Кнопка в заголовке есть начиная с 1.3.1. С 1.1.x `KaraLauncher.exe` нужно один раз заменить вручную.
 
@@ -79,6 +92,7 @@
 | `Saves\Vodka-auto\`, `Saves\Bandaid-auto\` | Копия `data\` перед запуском, если с прошлой копии что-то изменилось: 10 последних и по одной за каждый из 14 последних дней |
 | `rtfix\` | RT-фиксы, которые лончер достал из себя или собрал, по SHA-256 исходного шейдера |
 | `downloads\` | Скачанные архивы; можно удалить |
+| `dlss5\` | Модель DLSS 5, которую ты импортировал, и OptiScaler для неё |
 | `game-dir.txt`, `kara-launcher.txt` | Путь к игре и настройки лончера |
 | `kara-crash.log` | Появляется, только если лончер споткнулся: что случилось, для отчёта об ошибке |
 
@@ -118,11 +132,14 @@ The «Управление» (Controls) page sets keyboard and mouse or controll
 
 Requirements: Windows 10/11 x64, an AVX2 CPU, an NVIDIA RTX 20-series or newer card with a recent driver (VODKA states Radeon support from 0.7.0; not checked by us). 16 GB of VRAM is not required: the «Профиль консоли» (console profile) setting picks Xbox Series X for 10 GB and more or Xbox Series S for 6–8 GB cards; the first run picks Series S by itself on cards under 10 GB.
 
+DLSS 5 (RTX 50, unofficial): the «Графика» (Graphics) page has a DLSS 5 card. NVIDIA's model `nvngx_dlssnr.dll` is neither included nor downloaded: find it yourself and press «Импорт DLL» (Import DLL); the launcher checks it is a 64-bit model DLL and shows whether NVIDIA signed it. With DLSS 5 on, the launcher downloads [OptiScaler «DLSS 5 Optimised»](https://github.com/Skynizz/optiscaler-dlss5) 1.3.0 (GPL-3.0, SHA-256 checked) and before each start puts OptiScaler (as `winmm.dll`, or `dxgi.dll` for Larp), its forwarder, the model and `OptiScaler.ini` next to the build's exe; with DLSS 5 off it removes exactly those files and never touches files it did not put there. Needs DLSS on, an RTX 50 card and driver 616.56 or newer. Not checked on an RTX 50 by us.
+
 Uninstalling the `.msi` removes the launcher, its shortcuts and README/LICENSE only; builds, saves and the cache stay in its folder.
 
 ## Credits and license
 
 - [VODKA](https://github.com/skuza-oss/vodka) by skuza-oss, [Bandaid](https://github.com/dasidk/bandaid) by dasidk and [Larp](https://github.com/larpcity/larp) by larpcity, GPL-3.0. The launcher downloads their official releases and does not bundle them.
+- [OptiScaler «DLSS 5 Optimised»](https://github.com/Skynizz/optiscaler-dlss5) by Skynizz, on top of [OptiScaler](https://github.com/optiscaler/OptiScaler) by cdozdil and the OptiScaler team and Dagherbou's DLSS 5 integration, GPL-3.0. Downloaded when DLSS 5 is turned on, not bundled. NVIDIA's DLSS 5 model is not included.
 - Yellowtail font, Apache 2.0 (`assets/fonts`).
 - Not affiliated with the game's developer or publisher.
 
