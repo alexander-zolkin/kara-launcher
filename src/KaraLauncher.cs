@@ -45,13 +45,16 @@ static class App {
         }
         inCrash = false;
     }
+    // anything thrown before the window's message loop, or in a run without one, ends in Crash and exit code 1, not in Windows' "stopped working" box
     [STAThread] static void Main(string[] a) {
-        int ii = Array.IndexOf(a, "--install");
-        Headless = (ii >= 0 && ii + 2 < a.Length) || Array.IndexOf(a, "--heal-rtfix") >= 0 || Array.IndexOf(a, "--install-only") >= 0 || Array.IndexOf(a, "--opq") >= 0 || Array.IndexOf(a, "--snapshot") >= 0;
-        // before anything that can fail (the screen, the fonts)
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (s, e) => Crash(e.Exception);
-        AppDomain.CurrentDomain.UnhandledException += (s, e) => Crash(e.ExceptionObject as Exception);
+        AppDomain.CurrentDomain.UnhandledException += (s, e) => { Crash(e.ExceptionObject as Exception); if (e.IsTerminating) Environment.Exit(1); };
+        try { Run(a); } catch (Exception ex) { Crash(ex); Environment.Exit(1); }
+    }
+    static void Run(string[] a) {
+        int ii = Array.IndexOf(a, "--install"), opq = Array.IndexOf(a, "--opq"), snp = Array.IndexOf(a, "--snapshot");
+        Headless = (ii >= 0 && ii + 2 < a.Length) || Array.IndexOf(a, "--heal-rtfix") >= 0 || Array.IndexOf(a, "--install-only") >= 0 || (opq >= 0 && opq + 2 < a.Length) || (snp >= 0 && snp + 1 < a.Length);
         try { SetProcessDPIAware(); } catch { }
         using (var dg = Graphics.FromHwnd(IntPtr.Zero)) UI.S = Math.Max(1f, dg.DpiX / 96f);
         if (Screen.PrimaryScreen != null) { var wa = Screen.PrimaryScreen.WorkingArea; UI.S = Math.Max(1f, Math.Min(UI.S, Math.Min((wa.Width - 16f) / 1120f, (wa.Height - 16f) / 720f))); }  // the window stays on the screen (150 % on a 1080p laptop)
@@ -1167,7 +1170,8 @@ partial class MainForm : Form {
     void UpdatePicNote() {
         if (warm != null) { warm.Sub = IsBandaid(larpDir) ? "Bandaid прогревает сам" : IsVodka(larpDir) ? "после обновления VODKA" : PortDef.Of(larpDir) != null ? "после обновления Larp" : "после установки сборки"; warm.Invalidate(); }
         if (picNote == null) return;
-        picNote.Desc = IsBandaid(larpDir)
+        picNote.Desc = !IsBandaid(larpDir) && !IsVodka(larpDir) && !File.Exists(Path.Combine(larpDir, @"bin\larp.exe")) ? "Сборка не установлена: поставь VODKA, Bandaid или Larp на странице «Сборка»."
+            : IsBandaid(larpDir)
             ? "Выбран Bandaid — работают все настройки на этой странице.\n\nRay Reconstruction на замере стоил 3–6% FPS, а днём на набережной разницы в картинке видно не было. Пробовать стоит ночью, в дождь и там, где много отражений."
             : IsVodka(larpDir) ? "Выбран VODKA — работают Ray Reconstruction, резкость, виньетка, глубина резкости и HDR.\n\nЭкспозиция, насыщенность и блики в VODKA не настраиваются."
             : "Выбран " + VerName(larpDir) + " — работают резкость, экспозиция и HDR.\n\nRay Reconstruction, виньетка и глубина резкости есть в Bandaid и VODKA, насыщенность и блики — только в Bandaid (сборка выбирается на главной, в списке «Сборка»).";
@@ -1809,6 +1813,7 @@ partial class MainForm : Form {
     void SelfUpdate() {
         if (updReady == null || updBtn.Busy) return;
         if (installing) { ShowPage(0); status.Text = "Дождись конца установки сборки, потом «Обновить»."; return; }
+        if (healCopying) { ShowPage(0); status.Text = "Секунду: лончер накладывает RT-фикс на сборку. Нажми ещё раз."; return; }
         if (GameRunning()) { ShowPage(0); status.Text = "Сначала закрой игру, потом «Обновить»."; return; }
         if (!File.Exists(updReady) && !Directory.Exists(updReady)) {  // someone cleaned downloads\: fetch it again, the button comes back when it is ready
             updReady = null; updBtn.Visible = false; ShowPage(0); status.Text = "Обновление пропало из папки downloads — скачиваю заново…"; StartUpdateCheck(); return;
@@ -1844,12 +1849,12 @@ partial class MainForm : Form {
     // installed from the .msi: the next .msi upgrades it (Windows' list of programs shows the new version), then starts it.
     // A small PowerShell waits for this launcher to close, runs the installer with a progress bar only, and starts the launcher again
     void ApplyMsi(string ver, string msi) {
-        string dl = Path.GetDirectoryName(msi), home = Path.GetFullPath(homeDir).TrimEnd('\\'), exe = Path.Combine(home, "KaraLauncher.exe"), log = Path.Combine(dl, "KaraLauncher-" + ver + "-msi.log");
+        string dl = Path.GetDirectoryName(msi), home = Path.GetFullPath(homeDir).TrimEnd('\\'), exe = Path.Combine(homeDir, "KaraLauncher.exe"), log = Path.Combine(dl, "KaraLauncher-" + ver + "-msi.log");  // INSTALLFOLDER without the last \ (it would escape the quote); the exe and its folder with it (D:\ at a drive's root)
         Func<string, string> q = t => "'" + t.Replace("'", "''") + "'";
         string ps = "$ErrorActionPreference='SilentlyContinue'; Wait-Process -Id " + Process.GetCurrentProcess().Id + " -Timeout 60; "
             + "$p = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\\msiexec.exe') -ArgumentList @('/i', ('\"' + " + q(msi) + " + '\"'), '/passive', '/norestart', '/l*v', ('\"' + " + q(log) + " + '\"'), ('INSTALLFOLDER=\"' + " + q(home) + " + '\"')) -Wait -PassThru; "
-            + "$c = $p.ExitCode; if ($c -eq 0 -or $c -eq 3010) { Start-Process -FilePath " + q(exe) + " -ArgumentList '--updated " + LauncherVersion + "' -WorkingDirectory " + q(home) + " } "
-            + "else { Start-Process -FilePath " + q(exe) + " -ArgumentList ('--update-failed ' + $c) -WorkingDirectory " + q(home) + " }";
+            + "$c = $p.ExitCode; if ($c -eq 0 -or $c -eq 3010) { Start-Process -FilePath " + q(exe) + " -ArgumentList '--updated " + LauncherVersion + "' -WorkingDirectory " + q(homeDir) + " } "
+            + "else { Start-Process -FilePath " + q(exe) + " -ArgumentList ('--update-failed ' + $c) -WorkingDirectory " + q(homeDir) + " }";
         var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
             "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(ps)));
         psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.WorkingDirectory = dl;
