@@ -18,9 +18,9 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyProduct("Kara Launcher")]
 [assembly: System.Reflection.AssemblyDescription("Kara Launcher")]
 [assembly: System.Reflection.AssemblyCopyright("GPL-3.0, github.com/alexander-zolkin/kara-launcher")]
-[assembly: System.Reflection.AssemblyVersion("1.3.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.3.2.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.3.2")]
+[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.4.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.4.0")]
 
 static class App {
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -924,7 +924,7 @@ partial class MainForm : Form {
     // RTDistantShadowTrace* (32_Tiled, TemporalUpsample4X32_Tiled, LeakPlug32_Tiled, LeakPlugTemporalUpsample4X32_Tiled): hung the 4080 in heavy/open spots (DRED 2026-12-06)
     const string DIST = "a1b20bc47e3c9597,17829ac71aab4e8d,e8c962358d862e3f,afeea48bbb9913ad";
     const int SB = 76, TB = 44;
-    public const string LauncherVersion = "1.3.2";
+    public const string LauncherVersion = "1.4.0";
     const string Repo = "alexander-zolkin/kara-launcher";
     // Bandaid's scripts\launch.ps1 switches (efa018b) but LARP_PERF_OVERLAY and LARP_CONTROLS
     const string BDSW = "LARP_DEFER=1;LARP_DEFER_WORKERS=8;LARP_INSN_RECORD=1;LARP_D3D12_BACKGROUND=0;LARP_PATCH_CLZERO=1;LARP_FEED_COPY=unlocked;LARP_HEAP_LOOKS=lean;LARP_HEAP_AHEAD=1;LARP_FEED_SEND=prepared;LARP_TRIM=1;LARP_QOS=high;LARP_REPLAY=lean;LARP_EXEC_BATCH=1;LARP_OPUS=lib;LARP_INFLATE=libdeflate;LARP_PIECES=fast;LARP_PIECES_TAKE=apart;LARP_TEX_AHEAD=1;LARP_OVERLAY_THREAD=1;LARP_CHAIN_PRIO=title;LARP_LOCK_BOOST=1;LARP_CORES=smt;LARP_XLATE_PLACE=slow-first;LARP_NO_BOOST=1;LARP_ARENA_KEEP=256;LARP_HOST_DEDUPE=1;LARP_EXEC_HELP=1;LARP_COPY_FAST=1;LARP_VIEW_LEAKS=1;LARP_VIEW_FINISH_GUARD=1;LARP_AUDIO_MIX_UNLOCK=1;LARP_APU_AHEAD=1;LARP_DSP_AHEAD=1;LARP_MADE_YIELD=1;LARP_CARD_MARKS=lists;LARP_MESH_WARM=1;LARP_PIPE_SKIP=wide;LARP_COMPILE_ASYNC=1;LARP_INPLACE=1;LARP_MOUSE_THREAD=1;LARP_MENU=imgui;LARP_AUDIO_HELPER=fast;LARP_WARM=used;LARP_BACKBUFFER_BUDGET=fit;LARP_DRIVER_CACHE_TRIM=1;LARP_COPY_SLABS=1;LARP_ONE_MAKER=1;LARP_BUFFER_AHEAD=1;LARP_PLANE_COMPOSITE=1;LARP_HEAP_COPY_COMPACT=1";
@@ -1041,6 +1041,7 @@ partial class MainForm : Form {
         SettingCard(gp, 24, y, "Графика игры", "Дальность, тени, растительность", cDetail); SettingCard(gp, 534, y, "Сглаживание игры", "TAA игры поверх DLSS", cTaa); y += 100;
         SettingCard(gp, 24, y, "Подсветка теней", "Гамма для тёмных мест", cShadow); SettingCard(gp, 534, y, "Окно", "Как показывать игру", cWindow); y += 100;
         SettingCard(gp, 24, y, "Отражения", "Качество отражений игры", cRefl); SettingCard(gp, 534, y, "Профиль консоли", "Series S — для карт на 6–8 ГБ", cConsole);
+        BuildDlss5(gp);  // KaraDlss5.cs: DLSS 5 through OptiScaler, the model imported by the player
 
         var lp = pages[2]; lp.Header("Свет и RT", "Как сборка Kara обходит зависание RT-шейдеров освещения на RTX 4080.");
         SettingCard(lp, 24, 82, "Освещение (RT)", "Режим обхода зависания", cLight, 996);
@@ -1369,6 +1370,7 @@ partial class MainForm : Form {
             else if (li == 2 && k) { env["LARP_SHADER_REPLACE"] = repl; env["LARP_HOST_RT"] = "0"; }
             else if (k) { env["LARP_SHADER_REPLACE"] = repl; env["LARP_RT_EMPTY_FOR"] = SIX + "," + DIST; if (li == 3) env["LARP_D3D12_DRED"] = "1"; }
             else { env["LARP_SHADER_REPLACE"] = Path.Combine(bin, "shader-replace"); env["LARP_SKIP_PIPELINES"] = noFix || li == 1 || li == 2 ? SIX + "," + DIST : SIX; }
+            string d5note; if (!Dlss5BeforePlay(bin, exe, preload, out d5note)) { status.Text = d5note; return; }  // KaraDlss5.cs
             string logs = Path.Combine(larpDir, "logs"); Directory.CreateDirectory(logs);
             string log = Path.Combine(logs, preload ? "preload.log" : "play.log");
             if (!preload) RotatePlayLog(logs, log);
@@ -1395,6 +1397,7 @@ partial class MainForm : Form {
             status.Text = preload ? "Прогрев идёт: окно игры закроется само, когда всё соберётся." : bd ? "Bandaid запущен, копия сейвов — в Saves\\Bandaid-auto. Приятной игры!" : vd ? "VODKA запущен, копия сейвов — в Saves\\Vodka-auto. Приятной игры!" : "Игра запущена. Приятной игры!";
             if (vwarm) status.Text = "Прогрев VODKA: игра собирает пайплайны (счётчик в её окне) и закроется сама. Первый раз после обновления VODKA это долго.";
             if (noFix) status.Text += " Без RT-фикса Kara — включён «Свет неба».";
+            if (d5note != null) status.Text += " " + d5note;
             if (!File.Exists(iniPath) && (cDetail.SelectedIndex != 0 || cRefl.SelectedIndex != 0 || cShadow.SelectedIndex != 0))
                 status.Text += " Детали, отражения и подсветка теней сработают со второго запуска: файл настроек игра создаёт при первом.";
             play.Enabled = false; warm.Enabled = false; play.Invalidate(); warm.Invalidate();

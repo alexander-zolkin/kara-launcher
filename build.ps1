@@ -15,7 +15,7 @@ $res = @("/resource:$root\assets\fonts\Yellowtail-Regular.ttf,fonts.Yellowtail-R
 Get-ChildItem "$root\rtfix\lib\*.dxil" | Sort-Object Name | ForEach-Object { $res += "/resource:$($_.FullName),rtfix.$($_.Name)" }
 & $csc /nologo /target:winexe /optimize+ /codepage:65001 "/win32icon:$root\assets\kara-larp.ico" `
   /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.dll `
-  /r:System.IO.Compression.FileSystem.dll /r:System.Management.dll @res "/out:$out\KaraLauncher.exe" "$root\src\KaraLauncher.cs" "$root\src\KaraPorts.cs"
+  /r:System.IO.Compression.FileSystem.dll /r:System.Management.dll @res "/out:$out\KaraLauncher.exe" "$root\src\KaraLauncher.cs" "$root\src\KaraPorts.cs" "$root\src\KaraDlss5.cs"
 if ($LASTEXITCODE) { throw "csc failed ($LASTEXITCODE)" }
 "built $out\KaraLauncher.exe"
 if ($Package) {
