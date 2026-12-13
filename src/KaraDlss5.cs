@@ -4,6 +4,7 @@
 // shipped nor downloaded: the player imports their own once (Графика → DLSS 5). Before each start the launcher puts four files next to the
 // exe (OptiScaler as winmm.dll, or dxgi.dll where the exe loads winmm late; its forwarder; the model; OptiScaler.ini) or, with DLSS 5 off,
 // takes away exactly the files it put there (kara-dlss5.txt lists them). A file it did not put there is never touched.
+// NVIDIA's own model starts only on RTX 50; on RTX 20-40 only a modified (unsigned) one runs. The card says which the GPU needs (1.4.1).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -22,9 +23,9 @@ partial class MainForm {
     const string D5Sha = "2f0ee88ac00848602c1422db19c29b3c992d3e0039675aa900a3cde9cf05dd8a";
     const string D5Mark = "kara-dlss5.txt", D5Off = "OptiScaler.ini.kara-off";
     static readonly string[] D5Pkgs = { "OptiScaler.dll", "OptiScaler.ini", "nvngx.dll_dlssnr.dll" };
-    const string D5Help = "DLSS 5 дорисовывает свет и материалы нейросетью NVIDIA поверх кадра DLSS. Официально работает только на RTX 50 с драйвером 616.56 и новее.\n\n" +
+    const string D5Help = "DLSS 5 дорисовывает свет и материалы нейросетью NVIDIA поверх кадра DLSS. Официально работает только на RTX 50 с драйвером 616.56 и новее. На RTX 20–40 оригинальная модель NVIDIA не запускается: там работает только изменённая (неофициально), и FPS падает сильнее — начни с «Вкл · быстрее».\n\n" +
         "Порты сами DLSS 5 не умеют, поэтому лаунчер кладёт рядом с игрой OptiScaler «DLSS 5 Optimised» (открытый мод, GPL-3.0). Когда DLSS 5 выключен, лаунчер его убирает.\n\n" +
-        "Модели NVIDIA (nvngx_dlssnr.dll) в лаунчере нет: это файл NVIDIA, лаунчер его не скачивает и не раздаёт. Найди её сам и нажми «Импорт DLL».\n\n" +
+        "Модели NVIDIA (nvngx_dlssnr.dll) в лаунчере нет: это файл NVIDIA, лаунчер его не скачивает и не раздаёт. Найди её сам и нажми «Импорт DLL». Если модель скачал RHI (%LOCALAPPDATA%\\RHI\\DLSS-NR), «Импорт DLL» сразу откроет её.\n\n" +
         "В игре: Insert — меню OptiScaler, вкладка DLSS 5; F6 — сравнить с DLSS 5 и без. DLSS 5 заметно снижает FPS. Неофициально: NVIDIA и авторы портов это не поддерживают.";
     DarkSelect cDlss5; Card d5Card; GlowButton d5Import; ToolTip d5Tip; volatile bool d5Fetching; volatile string d5FetchErr;
     string D5Dir { get { return Path.Combine(homeDir, "dlss5"); } }
@@ -56,9 +57,13 @@ partial class MainForm {
         if (d5Card == null) return;
         string desc;
         if (d5Fetching) desc = "Скачиваю OptiScaler для DLSS 5…";
-        else if (!File.Exists(D5Model)) desc = "Для RTX 50, поверх DLSS. Модель nvngx_dlssnr.dll найди сам и импортируй.";
+        else if (!File.Exists(D5Model)) desc = FindDlss5Model() != null ? "Модель nvngx_dlssnr.dll есть в папке RHI: нажми «Импорт DLL»."
+            : GpuGen >= 20 && GpuGen < 50 ? "На RTX " + GpuGen + " нужна изменённая nvngx_dlssnr.dll: найди её сам и импортируй."
+            : "Для RTX 50, поверх DLSS. Модель nvngx_dlssnr.dll найди сам и импортируй.";
         else {
-            desc = "nvngx_dlssnr.dll " + D5Info("version") + (D5Info("signed") == "1" ? " · подпись NVIDIA" : " · без подписи NVIDIA") + (Rtx50 ? " · в игре Insert → DLSS 5" : " · видеокарта не RTX 50");
+            bool signed = D5Info("signed") == "1", older = GpuGen >= 20 && GpuGen < 50;
+            desc = "nvngx_dlssnr.dll " + D5Info("version") + (signed && older ? " · оригинал NVIDIA: на RTX " + GpuGen + " не запустится"
+                : (signed ? " · подпись NVIDIA" : older ? " · изменённая" : " · без подписи NVIDIA") + (GpuGen > 0 ? " · в игре Insert → DLSS 5" : " · видеокарта не RTX"));
             if (cDlss5.SelectedIndex > 0 && cDlss != null && cDlss.SelectedIndex >= 4) desc = "DLSS выключен, а DLSS 5 работает только поверх него: включи DLSS выше.";
             else if (cDlss5.SelectedIndex > 0 && d5FetchErr != null) desc = "OptiScaler не скачался: " + d5FetchErr + ". «Играть» попробует ещё раз.";
             else if (cDlss5.SelectedIndex > 0 && !D5PkgReady()) desc = "OptiScaler для DLSS 5 ещё не скачан: лаунчер скачает его при «Играть».";
@@ -74,6 +79,8 @@ partial class MainForm {
         if (AnyGameRunning()) { MessageBox.Show("Сначала закрой игру: модель DLSS 5 лежит рядом с ней и сейчас занята.", "DLSS 5", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         string f;
         using (var d = new OpenFileDialog { Title = "Модель DLSS 5 от NVIDIA: nvngx_dlssnr.dll", Filter = "Модель DLSS 5 (nvngx_dlssnr.dll)|nvngx_dlssnr.dll|Все DLL (*.dll)|*.dll", CheckFileExists = true, RestoreDirectory = true }) {
+            string found = FindDlss5Model();  // RHI's download, if there is one: the dialog opens on it
+            if (found != null) { d.InitialDirectory = Path.GetDirectoryName(found); d.FileName = Path.GetFileName(found); }
             if (d.ShowDialog(this) != DialogResult.OK) return;
             f = d.FileName;
         }
@@ -83,6 +90,9 @@ partial class MainForm {
         bool signed = NvidiaSigned(f);
         if (!signed && MessageBox.Show("Эта DLL не подписана NVIDIA, то есть её изменили. Так делают, чтобы DLSS 5 запускался на RTX 20–40. Что ещё в ней поменяли, лаунчер знать не может: она может уронить игру или оказаться вирусом.\n\nВсё равно импортировать?",
             "DLSS 5", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) { status.Text = "DLL не импортирована."; return; }
+        if (signed && GpuGen >= 20 && GpuGen < 50 && MessageBox.Show("Это оригинальная модель NVIDIA. На RTX " + GpuGen + " она не запускается: NVIDIA пока включила DLSS 5 только для RTX 50. "
+            + "Игра пойдёт как обычно, просто без DLSS 5. На RTX " + GpuGen + " работает только изменённая модель (неофициально).\n\nВсё равно импортировать эту?",
+            "DLSS 5", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes) { status.Text = "DLL не импортирована."; return; }
         string ver = DllVer(f);
         try {
             Directory.CreateDirectory(D5Dir);
@@ -151,17 +161,41 @@ partial class MainForm {
             if (pf != IntPtr.Zero) { Marshal.DestroyStructure(pf, typeof(WtFile)); Marshal.FreeHGlobal(pf); }
         }
     }
-    static bool? rtx50;
-    static bool Rtx50 { get { if (rtx50 == null) rtx50 = DetectRtx50(); return rtx50.Value; } }
-    static bool DetectRtx50() {
+    // the newest NVIDIA RTX generation in the PC (60, 50, 40, 30, 20; 1 = an RTX not known here; 0 = none): NVIDIA's own model starts on 50 and newer
+    static int? gpuGen;
+    static int GpuGen { get { if (gpuGen == null) gpuGen = DetectGpuGen(); return gpuGen.Value; } }
+    static bool Rtx50 { get { return GpuGen >= 50; } }
+    static int DetectGpuGen() {
+        int best = 0;
         try {
             using (var cls = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
                 if (cls != null) foreach (var sub in cls.GetSubKeyNames()) {
                     if (!Regex.IsMatch(sub, @"^\d{4}$")) continue;
-                    using (var k = cls.OpenSubKey(sub)) if (k != null && Regex.IsMatch(Convert.ToString(k.GetValue("DriverDesc")), @"RTX\s*50[5-9]0|Blackwell", RegexOptions.IgnoreCase)) return true;
+                    try { using (var k = cls.OpenSubKey(sub)) if (k != null) best = Math.Max(best, GpuGenOf(Convert.ToString(k.GetValue("DriverDesc")))); } catch { }
                 }
         } catch { }
-        return false;
+        return best;
+    }
+    static int GpuGenOf(string d) {
+        if (string.IsNullOrEmpty(d)) return 0;
+        var ic = RegexOptions.IgnoreCase;
+        if (Regex.IsMatch(d, @"RTX\s*60[5-9]0|Rubin", ic)) return 60;
+        if (Regex.IsMatch(d, @"RTX\s*50[5-9]0|Blackwell", ic)) return 50;
+        if (Regex.IsMatch(d, @"RTX\s*40[5-9]0|\bAda\b", ic)) return 40;  // GeForce RTX 40, RTX 2000-6000 Ada (SFF) Generation
+        if (Regex.IsMatch(d, @"RTX\s*30[5-9]0|RTX\s*A\d{3,4}\b", ic)) return 30;  // GeForce RTX 30, RTX A500-A6000
+        if (Regex.IsMatch(d, @"RTX\s*20[5-8]0|TITAN\s*RTX|Quadro\s*RTX", ic)) return 20;
+        return Regex.IsMatch(d, @"\bRTX\b", ic) ? 1 : 0;
+    }
+    // nvngx_dlssnr.dll that RHI downloaded (%LOCALAPPDATA%\RHI\DLSS-NR), the newest; null = none. Only offered in «Импорт DLL», never copied by itself
+    static string FindDlss5Model() {
+        try {
+            string la = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            if (string.IsNullOrEmpty(la)) return null;
+            string r = Path.Combine(la, @"RHI\DLSS-NR"), best = null; DateTime bt = DateTime.MinValue;
+            if (!Directory.Exists(r)) return null;
+            foreach (var f in Directory.GetFiles(r, "nvngx_dlssnr.dll", SearchOption.AllDirectories)) { var t = File.GetLastWriteTimeUtc(f); if (best == null || t > bt) { bt = t; best = f; } }
+            return best;
+        } catch { return null; }
     }
 
     // OptiScaler «DLSS 5 Optimised», the release zip pinned by SHA-256: only its three files are kept (plus its README)

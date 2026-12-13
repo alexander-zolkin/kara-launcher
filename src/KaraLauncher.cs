@@ -18,9 +18,9 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyProduct("Kara Launcher")]
 [assembly: System.Reflection.AssemblyDescription("Kara Launcher")]
 [assembly: System.Reflection.AssemblyCopyright("GPL-3.0, github.com/alexander-zolkin/kara-launcher")]
-[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.4.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.4.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.4.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.4.1")]
 
 static class App {
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -924,7 +924,7 @@ partial class MainForm : Form {
     // RTDistantShadowTrace* (32_Tiled, TemporalUpsample4X32_Tiled, LeakPlug32_Tiled, LeakPlugTemporalUpsample4X32_Tiled): hung the 4080 in heavy/open spots (DRED 2026-12-06)
     const string DIST = "a1b20bc47e3c9597,17829ac71aab4e8d,e8c962358d862e3f,afeea48bbb9913ad";
     const int SB = 76, TB = 44;
-    public const string LauncherVersion = "1.4.0";
+    public const string LauncherVersion = "1.4.1";
     const string Repo = "alexander-zolkin/kara-launcher";
     // Bandaid's scripts\launch.ps1 switches (efa018b) but LARP_PERF_OVERLAY and LARP_CONTROLS
     const string BDSW = "LARP_DEFER=1;LARP_DEFER_WORKERS=8;LARP_INSN_RECORD=1;LARP_D3D12_BACKGROUND=0;LARP_PATCH_CLZERO=1;LARP_FEED_COPY=unlocked;LARP_HEAP_LOOKS=lean;LARP_HEAP_AHEAD=1;LARP_FEED_SEND=prepared;LARP_TRIM=1;LARP_QOS=high;LARP_REPLAY=lean;LARP_EXEC_BATCH=1;LARP_OPUS=lib;LARP_INFLATE=libdeflate;LARP_PIECES=fast;LARP_PIECES_TAKE=apart;LARP_TEX_AHEAD=1;LARP_OVERLAY_THREAD=1;LARP_CHAIN_PRIO=title;LARP_LOCK_BOOST=1;LARP_CORES=smt;LARP_XLATE_PLACE=slow-first;LARP_NO_BOOST=1;LARP_ARENA_KEEP=256;LARP_HOST_DEDUPE=1;LARP_EXEC_HELP=1;LARP_COPY_FAST=1;LARP_VIEW_LEAKS=1;LARP_VIEW_FINISH_GUARD=1;LARP_AUDIO_MIX_UNLOCK=1;LARP_APU_AHEAD=1;LARP_DSP_AHEAD=1;LARP_MADE_YIELD=1;LARP_CARD_MARKS=lists;LARP_MESH_WARM=1;LARP_PIPE_SKIP=wide;LARP_COMPILE_ASYNC=1;LARP_INPLACE=1;LARP_MOUSE_THREAD=1;LARP_MENU=imgui;LARP_AUDIO_HELPER=fast;LARP_WARM=used;LARP_BACKBUFFER_BUDGET=fit;LARP_DRIVER_CACHE_TRIM=1;LARP_COPY_SLABS=1;LARP_ONE_MAKER=1;LARP_BUFFER_AHEAD=1;LARP_PLANE_COMPOSITE=1;LARP_HEAP_COPY_COMPACT=1";
@@ -1475,7 +1475,7 @@ partial class MainForm : Form {
         } catch { }
     }
     // ---- controls: the keyboard and mouse of VODKA (bindings.ini, LARP_MNK_BINDINGS) and Bandaid (controls.ini, LARP_CONTROLS_INI) ----
-    DarkSelect cInput, cSens, cInvY, cKbDrive; Panel bindPanel; Card bindCard; GlowButton bindOpen, bindReset; bool scaledUp, ctlReady, applyingCtl;
+    DarkSelect cInput, cSens, cInvY, cKbDrive, cScheme; Panel bindPanel; Card bindCard; GlowButton bindOpen, bindReset; bool scaledUp, ctlReady, applyingCtl;
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string idList);
     static readonly string[] SensF = { "0.5", "0.75", "1", "1.25", "1.5", "2", "3" };
     // VODKA 0.6.3's own default file (crates/larp-hle/src/modules/gameinput/mnk.rs, DEFAULT_BINDINGS_INI)
@@ -1492,6 +1492,74 @@ partial class MainForm : Form {
         new[] { "AircraftYawLeft", "Самолёт: влево" }, new[] { "AircraftYawRight", "Самолёт: вправо" }, new[] { "RightStickMouse", "Мышь как правый стик" },
         new[] { "LookUp", "Камера вверх" }, new[] { "LookDown", "Камера вниз" }, new[] { "LookLeft", "Камера влево" }, new[] { "LookRight", "Камера вправо" }
     };
+    // The game's pad scheme (Pause → Settings → Controls). VODKA's own file is for Classic, the game's scheme on a new save: A sprints, X jumps,
+    // L3 crouches. On Standard A jumps, L3 sprints, B crouches and reloads, X is melee. The page names the buttons by the scheme the file is
+    // for, and choosing a scheme puts Shift on sprint, Space on jump and Ctrl on crouch in it: the button, its Classic keys, its Standard keys
+    static readonly string[][] VodkaSchemeKeys = {
+        new[] { "A", "Shift, Enter", "Space, Enter" }, new[] { "B", "R, Backspace", "Ctrl, R, Backspace" }, new[] { "X", "Space, X", "X" }, new[] { "LS", "Ctrl", "Shift" } };
+    static readonly Dictionary<string, string> VodkaStdLabels = new Dictionary<string, string> {
+        { "A", "Прыжок / выбор (A)" }, { "X", "Ближний бой (X)" }, { "LS", "Бег (L3)" }, { "B", "Присесть / перезарядка (B)" } };
+    static bool KeyIn(string v, string k) {
+        if (v == null) return false;
+        foreach (var part in v.Split('|')[0].Split(',')) if (part.Trim().Equals(k, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+    // the scheme the file is for: the launcher's own comment line when there is one (written on a choice or a reset), else a guess from the
+    // keys: Standard when L3 has Shift, or A has Space without Shift
+    const string SchemeMark = "# Kara Launcher: pad scheme =";
+    static bool VodkaStd(string[] lines, string[] defs) {
+        foreach (var line in lines) { var t = line.Trim(); if (t.StartsWith(SchemeMark, StringComparison.OrdinalIgnoreCase)) return t.Substring(SchemeMark.Length).Trim().StartsWith("Standard", StringComparison.OrdinalIgnoreCase); }
+        string a = IniGet(lines, "A") ?? IniGet(defs, "A"), ls = IniGet(lines, "LS") ?? IniGet(defs, "LS");
+        return KeyIn(ls, "Shift") || KeyIn(a, "Space") && !KeyIn(a, "Shift");
+    }
+    static void SetSchemeMark(string path, bool std) {
+        var lines = new List<string>(File.ReadAllLines(path));
+        lines.RemoveAll(l => l.Trim().StartsWith(SchemeMark, StringComparison.OrdinalIgnoreCase));
+        int at = 0; while (at < lines.Count && lines[at].TrimStart().StartsWith("#")) at++;  // after the file's own header
+        lines.Insert(at, SchemeMark + " " + (std ? "Standard" : "Classic"));
+        string tmp = path + ".tmp";
+        File.WriteAllLines(tmp, lines.ToArray(), new UTF8Encoding(false));
+        File.Replace(tmp, path, null);
+    }
+    static bool HasSchemeMark(string path) {
+        foreach (var l in File.ReadAllLines(path)) if (l.Trim().StartsWith(SchemeMark, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+    // a scheme's four buttons and its comment line in one write, over the file's lines or over start (a reset): a failure leaves the old file
+    static void WriteVodkaScheme(string path, bool std, string[] start) {
+        var lines = new List<string>(start ?? File.ReadAllLines(path));
+        foreach (var r in VodkaSchemeKeys) {
+            bool done = false;  // as IniSet: the first line of the key takes the value and later ones go
+            for (int i = 0; i < lines.Count; i++) {
+                var t = lines[i].Trim(); if (t.Length == 0 || t[0] == ';' || t[0] == '#') continue;
+                int eq = t.IndexOf('='); if (eq <= 0 || !string.Equals(t.Substring(0, eq).Trim(), r[0], StringComparison.OrdinalIgnoreCase)) continue;
+                if (!done) { lines[i] = r[0] + " = " + (std ? r[2] : r[1]); done = true; } else { lines.RemoveAt(i); i--; }
+            }
+            if (!done) lines.Add(r[0] + " = " + (std ? r[2] : r[1]));
+        }
+        lines.RemoveAll(l => l.Trim().StartsWith(SchemeMark, StringComparison.OrdinalIgnoreCase));
+        int at = 0; while (at < lines.Count && lines[at].TrimStart().StartsWith("#")) at++;
+        lines.Insert(at, SchemeMark + " " + (std ? "Standard" : "Classic"));
+        string tmp = path + ".tmp";
+        File.WriteAllLines(tmp, lines.ToArray(), new UTF8Encoding(false));
+        if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
+    }
+    static string VodkaLabel(string key, string label, bool std) { string l; return std && VodkaStdLabels.TryGetValue(key, out l) ? l : label; }
+    void ApplyVodkaScheme() {
+        string p = BindPath(larpDir); if (p == null || !IsVodka(larpDir)) return;
+        bool std = cScheme.SelectedIndex == 1;
+        try {
+            EnsureBindFile(larpDir);
+            File.Copy(p, p + ".bak", true);
+            WriteVodkaScheme(p, std, null);
+            BuildBindRows();
+            status.Text = "Схема «" + (std ? "Стандартная" : "Классическая") + "»: Shift — бег, пробел — прыжок, Ctrl — присесть. В игре должна стоять та же схема: Пауза → Настройки → Управление. Прежний файл — " + Path.GetFileName(p) + ".bak";
+            bindCard.Desc = status.Text; bindCard.Invalidate();
+        } catch (Exception ex) {
+            try { BuildBindRows(); } catch { }  // the select shows the file's scheme again
+            status.Text = "Схема не записана: " + ex.Message; bindCard.Desc = status.Text; bindCard.Invalidate();
+        }
+    }
     // Bandaid 1.0.7's actions with their default keys (binds.rs ACTIONS: the owner's keymap, used where controls.ini has no line)
     static readonly string[][] BandaidRows = {
         new[] { "move_up", "Вперёд", "W" }, new[] { "move_down", "Назад", "S" }, new[] { "move_left", "Влево", "A" }, new[] { "move_right", "Вправо", "D" },
@@ -1577,6 +1645,10 @@ partial class MainForm : Form {
         SettingCard(cp, 24, 82, "Ввод", "Чем управлять игрой", cInput); SettingCard(cp, 534, 82, "Чувствительность мыши", "Обзор мышью", cSens);
         SettingCard(cp, 24, 182, "Инверсия по вертикали", "Мышь вверх — камера вниз", cInvY); SettingCard(cp, 534, 182, "Езда с клавиатуры", "W / S за рулём — газ и тормоз", cKbDrive);
         bindCard = new Card { Location = new Point(24, 282), Size = new Size(996, 380), Title = "Клавиши", Desc = "" }; cp.Controls.Add(bindCard);
+        cScheme = new DarkSelect(new[] { "Схема: Классическая", "Схема: Стандартная" }) { Location = new Point(996 - 280 - 18, 22), Size = new Size(280, 36), BackColor = UI.Card };
+        cScheme.SelectedIndexChanged += (s, e) => { if (ctlReady && !applyingCtl) ApplyVodkaScheme(); };
+        new ToolTip { InitialDelay = 300, AutoPopDelay = 30000 }.SetToolTip(cScheme, "Схема геймпада в игре: Пауза → Настройки → Управление. Выбери ту же, что в игре:\nлаунчер переставит клавиши так, что Shift — бег, пробел — прыжок, Ctrl — присесть.\nVODKA рассчитана на «Классическую» — она стоит в игре по умолчанию в новой игре.");
+        bindCard.Controls.Add(cScheme);
         bindPanel = new Panel { Location = new Point(16, 76), Size = new Size(964, 240), AutoScroll = true, BackColor = UI.Card }; bindCard.Controls.Add(bindPanel);
         bindPanel.HandleCreated += (s, e) => { try { SetWindowTheme(bindPanel.Handle, "DarkMode_Explorer", null); } catch { } };  // a dark scroll bar (Windows 10 1809+)
         foreach (var c in new[] { cSens, cInvY, cKbDrive }) c.SelectedIndexChanged += (s, e) => { if (ctlReady && !applyingCtl) WriteMouseSettings(); };
@@ -1587,7 +1659,7 @@ partial class MainForm : Form {
         reset.Click += (s, e) => {
             string p = BindPath(larpDir); if (p == null) return;
             if (MessageBox.Show(this, "Вернуть клавиши " + VerName(larpDir) + " к раскладке по умолчанию?", "Kara Launcher", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            try { if (File.Exists(p)) File.Copy(p, p + ".bak", true); File.WriteAllText(p, IsVodka(larpDir) ? VodkaDefaultBindings : BandaidBindHeader, new UTF8Encoding(false)); BuildBindRows(); status.Text = "Клавиши сброшены, прежний файл — " + Path.GetFileName(p) + ".bak"; } catch (Exception ex) { status.Text = ex.Message; }
+            try { if (File.Exists(p)) File.Copy(p, p + ".bak", true); if (IsVodka(larpDir)) WriteVodkaScheme(p, cScheme.SelectedIndex == 1, VodkaDefaultBindings.Split(new[] { "\r\n" }, StringSplitOptions.None)); else File.WriteAllText(p, BandaidBindHeader, new UTF8Encoding(false)); BuildBindRows(); status.Text = "Клавиши сброшены, прежний файл — " + Path.GetFileName(p) + ".bak"; } catch (Exception ex) { status.Text = ex.Message; }
         };
         bindCard.Controls.Add(reset);
         BuildBindRows();
@@ -1598,7 +1670,7 @@ partial class MainForm : Form {
         string dir = larpDir, p = BindPath(dir);
         foreach (Control c in new Control[] { cSens, cInvY, cKbDrive, bindOpen, bindReset }) if (c != null) { c.Enabled = p != null; c.Invalidate(); }  // nothing to set for Larp or without a build
         if (p == null) {
-            bindCard.Title = "Клавиши";
+            bindCard.Title = "Клавиши"; bindCard.TextRight = 0; if (cScheme != null) cScheme.Visible = false;
             bindCard.Desc = "Переназначать клавиши можно в VODKA и Bandaid: выбери одну из них на главной или поставь на странице «Сборка».";
             bindCard.Invalidate(); bindPanel.ResumeLayout(); return;
         }
@@ -1606,11 +1678,13 @@ partial class MainForm : Form {
         string[] defs = VodkaDefaultBindings.Split(new[] { "\r\n" }, StringSplitOptions.None);
         string[] lines;
         try { lines = File.Exists(p) ? File.ReadAllLines(p) : (vd ? defs : new string[0]); } catch { lines = vd ? defs : new string[0]; }
+        bool std = vd && VodkaStd(lines, defs);
         // the file's own mouse settings show on the page: they may have changed in game (F10 -> Controls)
         applyingCtl = true;
         try {
             string sv = IniGet(lines, vd ? "Sensitivity" : "sensitivity"), iv = IniGet(lines, vd ? "InvertY" : "invert_y"), kv = IniGet(lines, vd ? "KeyboardDriving" : "keyboard_driving");
             double sf;  // what is not in the file is the build's default: 1x, not inverted, W / S drive
+            if (cScheme != null) { cScheme.Visible = vd; if (vd) cScheme.SelectedIndex = std ? 1 : 0; } bindCard.TextRight = vd ? 280 + 24 : 0;
             cSens.SelectedIndex = 2; cInvY.SelectedIndex = 0; cKbDrive.SelectedIndex = 0;
             if (sv != null && double.TryParse(sv, NumberStyles.Float, CultureInfo.InvariantCulture, out sf)) {
                 if (vd) sf /= 0.135;
@@ -1623,7 +1697,7 @@ partial class MainForm : Form {
         bindCard.Desc = "Клик по клавише — назначить другую, «Без клавиши» в окне выбора — убрать. Файл: " + p;
         bindCard.Invalidate();
         for (int i = 0; i < rows.Length; i++) {
-            string key = rows[i][0], label = rows[i][1];
+            string key = rows[i][0], label = vd ? VodkaLabel(key, rows[i][1], std) : rows[i][1];
             string val = vd ? IniGet(lines, key) : BandaidGet(lines, key);
             if (val == null) val = vd ? (IniGet(defs, key) ?? "none") : rows[i][2];
             int x = (i % 2) * 476, y = (i / 2) * 40;
@@ -1643,6 +1717,7 @@ partial class MainForm : Form {
             try {
                 EnsureBindFile(larpDir);
                 string val = kc.Result; bool vd = IsVodka(larpDir);
+                if (vd && cScheme != null && !HasSchemeMark(p)) SetSchemeMark(p, cScheme.SelectedIndex == 1);  // the scheme the page shows stays when a key changes
                 if (!vd && val != "none") { string was = BandaidGet(File.ReadAllLines(p), key); int bar = was == null ? -1 : was.IndexOf('|'); if (bar >= 0) val += " " + was.Substring(bar); }  // Bandaid's "| tap" and the like stay
                 IniSet(p, key, val, vd ? new string[0] : BandaidAliasesOf(key)); bt.Text = KeyText(val);
                 string clash = Clash(p, vd, key, kc.Result);
@@ -1691,10 +1766,11 @@ partial class MainForm : Form {
         string[] now; try { now = File.ReadAllLines(p); } catch { return null; }
         string[] defs = VodkaDefaultBindings.Split(new[] { "\r\n" }, StringSplitOptions.None);
         var hit = new List<string>();
+        bool std = vd && VodkaStd(now, defs);
         foreach (var row in vd ? VodkaRows : BandaidRows) {
             if (row[0] == key) continue;
             string v = vd ? IniGet(now, row[0]) : BandaidGet(now, row[0]); if (v == null && vd) v = IniGet(defs, row[0]); if (v == null) continue;
-            foreach (var part in v.Split('|')[0].Split(',')) if (part.Trim().Equals(k, StringComparison.OrdinalIgnoreCase)) { hit.Add("«" + row[1] + "»"); break; }
+            foreach (var part in v.Split('|')[0].Split(',')) if (part.Trim().Equals(k, StringComparison.OrdinalIgnoreCase)) { hit.Add("«" + (vd ? VodkaLabel(row[0], row[1], std) : row[1]) + "»"); break; }
         }
         return hit.Count == 0 ? null : string.Join(", ", hit.ToArray());
     }    // ---- the launcher updating itself from its GitHub releases, the way Telegram does: the new version is downloaded and its SHA-256
