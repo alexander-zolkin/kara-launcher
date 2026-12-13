@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kara Launcher for one user, without administrator rights: into %LocalAppData%\Programs\Kara Launcher or a folder picked on the
+     installer's page. The launcher keeps its builds, shader cache and saves next to itself: removing the program takes only its own
+     files and leaves those. Built by build.ps1 -Package (WiX 5: wix build -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext). -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Kara Launcher" Manufacturer="Kara" Version="$(var.Version)" UpgradeCode="7C1B2F3E-5A44-4E0B-9D61-2B8E4C6A1F07"
+           Scope="perUser" Language="1049" Codepage="1251">
+    <SummaryInformation Description="Kara Launcher $(var.Version)" Manufacturer="Kara" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="Уже установлена более новая версия Kara Launcher." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="KaraIcon" SourceFile="$(var.Root)\assets\kara-larp.ico" />
+    <Property Id="ARPPRODUCTICON" Value="KaraIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/alexander-zolkin/kara-launcher" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/alexander-zolkin/kara-launcher/issues" />
+
+    <!-- an upgrade stays in the folder of the last install -->
+    <Property Id="INSTALLFOLDER" Secure="yes">
+      <RegistrySearch Id="LastInstallDir" Root="HKCU" Key="Software\Kara Launcher" Name="InstallDir" Type="raw" />
+    </Property>
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Kara Launcher" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+
+    <!-- the launcher's files; the key path is the registry value the launcher reads to know it came from this installer
+         (its self-update then runs the next .msi), so a self-updated exe never looks broken to Windows Installer -->
+    <Component Id="Launcher" Directory="INSTALLFOLDER" Guid="3E0B5C1A-8F2D-4B7E-A6C9-1D4F7B2E9A30">
+      <File Id="KaraLauncherExe" Source="$(var.Exe)" Name="KaraLauncher.exe" KeyPath="no" />
+      <File Id="LicenseTxt" Source="$(var.Root)\LICENSE" Name="LICENSE.txt" KeyPath="no" />
+      <File Id="ReadmeMd" Source="$(var.Root)\README.md" Name="README.md" KeyPath="no" />
+      <RegistryValue Root="HKCU" Key="Software\Kara Launcher" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+      <RemoveFile Id="RmOldExe" Directory="INSTALLFOLDER" Name="KaraLauncher.old.exe" On="both" />
+      <RemoveFile Id="RmNewExe" Directory="INSTALLFOLDER" Name="KaraLauncher.new.exe" On="both" />
+      <RemoveFolder Id="RmInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+      <RemoveFolder Id="RmProgramsDir" Directory="ProgramsDir" On="uninstall" />
+    </Component>
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder" Guid="9B6D2E4F-1C3A-4D8B-B5E7-6F0A2C9D3E51">
+      <Shortcut Id="StartMenuLink" Name="Kara Launcher" Target="[#KaraLauncherExe]" WorkingDirectory="INSTALLFOLDER" Icon="KaraIcon" />
+      <RegistryValue Root="HKCU" Key="Software\Kara Launcher" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+    <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="C4A1E7B3-6D2F-4E9A-8B0C-5F3D1A7E2B64">
+      <Shortcut Id="DesktopLink" Name="Kara Launcher" Target="[#KaraLauncherExe]" WorkingDirectory="INSTALLFOLDER" Icon="KaraIcon" />
+      <RegistryValue Root="HKCU" Key="Software\Kara Launcher" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Feature Id="Main" Title="Kara Launcher" Level="1">
+      <ComponentRef Id="Launcher" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.Art)\license.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.Art)\banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.Art)\dialog.bmp" />
+
+    <!-- the last page: start the launcher (not in /passive and /quiet installs: the launcher's own update starts it) -->
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Запустить Kara Launcher" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#KaraLauncherExe]" />
+    <CustomAction Id="LaunchKara" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixShellExec" Impersonate="yes" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchKara" Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed" />
+    </UI>
+  </Package>
+</Wix>

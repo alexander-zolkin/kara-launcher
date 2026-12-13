@@ -1,6 +1,6 @@
 # Kara Launcher
 
-Лончер для [VODKA](https://github.com/skuza-oss/vodka) и [Bandaid](https://github.com/dasidk/bandaid) — ПК-портов на основе [Larp](https://github.com/larpcity/larp). Всё в одном окне: лончер скачивает официальный релиз нужной сборки, ставит к нему всё необходимое, на видеокартах NVIDIA накладывает RT-фикс (без него RTX 40 зависает), а дальше остаётся нажать «Играть».
+Лончер для [VODKA](https://github.com/skuza-oss/vodka), [Bandaid](https://github.com/dasidk/bandaid) и [Larp](https://github.com/larpcity/larp). Всё в одном окне: выбираешь порт и его версию, лончер сам скачивает официальный релиз, ставит к нему всё необходимое, на видеокартах NVIDIA накладывает RT-фикс (без него RTX 40 зависает), а дальше остаётся нажать «Играть».
 
 > **Файлов игры здесь нет и не будет.** Нужен собственный дамп игры — папка, где лежит `game_scarlett_master.exe`.
 
@@ -8,21 +8,33 @@
 
 ## Как начать
 
-1. Скачай `KaraLauncher-1.2.3.zip` из [Releases](https://github.com/alexander-zolkin/kara-launcher/releases/latest) и распакуй в любую папку, например `C:\Games\KaraLauncher`. Под сборку и кэш шейдеров нужно около 6 ГБ на каждую сборку.
-2. Запусти `KaraLauncher.exe`. Программа без подписи, поэтому Windows может предупредить: «Подробнее» → «Выполнить в любом случае».
+1. Скачай из [Releases](https://github.com/alexander-zolkin/kara-launcher/releases/latest) одно из двух:
+   - **`KaraLauncher-<версия>.msi`** — установщик. Права администратора не нужны: по умолчанию ставит в `%LocalAppData%\Programs\Kara Launcher`, папку можно выбрать. Создаёт ярлыки в «Пуске» и на рабочем столе, удаляется через «Параметры → Приложения».
+   - **`KaraLauncher.exe`** — то же без установки. Положи его в отдельную папку, например `D:\Games\Kara Launcher`: всё своё лончер хранит рядом с собой. Если запустить его прямо из «Загрузок» или с рабочего стола, он сам предложит переехать.
+
+   Под каждую сборку с кэшем шейдеров нужно около 6 ГБ (у VODKA 0.7 до 12 ГБ), поэтому выбирай диск с местом.
+2. Запусти лончер. Программа без подписи, поэтому Windows может предупредить: «Подробнее» → «Выполнить в любом случае».
 3. Укажи `game_scarlett_master.exe` в папке дампа игры.
-4. Согласись скачать VODKA (около 17 МБ и ещё около 200 МБ рантаймов). Bandaid (около 150 МБ) ставится кнопкой на странице «Сборка». Можно поставить обе и переключаться между ними на главной.
-5. Нажми «Играть». Первый запуск 15–20 минут собирает шейдеры: игра в это время стоит в меню и грузит процессор (замер на 20-поточном процессоре: Bandaid около 14 минут, VODKA около 20). Дальше до мира меньше минуты.
+4. Согласись скачать последнюю VODKA (около 17 МБ и ещё около 200 МБ рантаймов). Другие порты и версии — на странице «Сборка». Можно поставить несколько и переключаться между ними на главной.
+5. Нажми «Играть». Первый запуск собирает шейдеры: игра в это время стоит в меню и грузит процессор (на 20-поточном процессоре — от 15 до 20 минут). Дальше до мира меньше минуты.
 
-## Какую сборку выбрать
+## Порт и версия
 
-| | VODKA | Bandaid |
-| --- | --- | --- |
-| Что это | Форк Larp от skuza: плавность, стабильная видеопамять, DLSS Frame Generation через Streamline | Форк Larp от dasidk: много работы снято с процессора, больше FPS в городе |
-| Видеокарты | Только NVIDIA RTX | Проверено на NVIDIA RTX |
-| Рантаймы | D3D12, DLSS, Streamline, FSR, SDL3 — скриптом VODKA | Уже в архиве Bandaid |
+На странице «Сборка» выбери порт (VODKA, Bandaid, Larp) и версию: список стабильных релизов лончер берёт прямо с GitHub. По кнопке «Установить» он:
 
-Обе сборки с RT-фиксом проверены на RTX 4080.
+- скачивает официальный архив и сверяет его SHA-256 с опубликованным на GitHub;
+- ставит рантаймы (у VODKA — её же скриптом `get-runtimes.ps1`, у Bandaid и Larp они уже в архиве);
+- на NVIDIA накладывает RT-фикс (см. ниже);
+- переносит раскладку клавиш и кэш шейдеров из прошлой версии того же порта (кэш копируется, прошлая версия остаётся рабочей).
+
+Каждая версия встаёт в свою папку (`builds\Vodka-0.7.0`, `builds\Bandaid-1.0.7` …), прошлые остаются в списке на главной. Когда выходит новая версия установленного порта, у пункта «Сборка» появляется точка, а в строке состояния — подсказка.
+
+| | VODKA | Bandaid | Larp |
+| --- | --- | --- | --- |
+| Что это | Форк Larp от skuza: плавность, стабильная видеопамять, DLSS Frame Generation через Streamline | Форк Larp от dasidk: много работы снято с процессора, больше FPS в городе | Исходный порт |
+| RT-фикс Kara | Готов для 0.6.3 и 0.7.0, проверен в игре на RTX 4080 | Готов для 1.0.7, проверен в игре | Собирается лончером, если есть `dxc.exe` из Windows SDK; в игре не проверялся |
+
+Для версий, под которые готового фикса ещё нет, лончер собирает его сам, если на ПК есть Windows SDK. Если собрать нечем, сборка ставится без фикса, и на NVIDIA вместо полного RT-света включается «Свет неба»: так RTX 40 не виснет.
 
 ## Управление
 
@@ -36,15 +48,19 @@
 
 ## Обновления
 
-- **Лончер** при запуске сам проверяет, нет ли новой версии на GitHub. Если есть, на главной появляется кнопка «Обновить лончер до …»: она скачивает релиз, сверяет SHA-256, ставит новый `KaraLauncher.exe` и перезапускает лончер. Предыдущий exe лежит рядом как `KaraLauncher.old.exe` до следующего запуска.
-- **Сборки.** Если новая версия лончера ставит более новую VODKA или Bandaid, он предложит обновить сборку. Кэш шейдеров, логи и раскладка клавиш переедут в новую версию, сейвы и так общие. Старая папка удаляется только после того, как всё перенеслось.
-- С 1.1.x на 1.2.0 `KaraLauncher.exe` нужно один раз заменить вручную: самообновление появилось в 1.2.0.
+- **Лончер** при запуске сам проверяет, нет ли новой версии на GitHub. Если есть, он спрашивает, обновиться ли, а на главной появляется кнопка «Обновить лончер до …». Он скачивает релиз и сверяет SHA-256, после чего:
+  - поставленный из `.msi` запускает следующий `.msi` (только полоска прогресса, без вопросов), и в списке программ Windows оказывается новая версия;
+  - `KaraLauncher.exe` без установки заменяет сам себя; прошлый exe лежит рядом как `KaraLauncher.old.exe` до следующего запуска.
+
+  В обоих случаях лончер потом сам запускается снова. Сборки, сейвы и настройки остаются на месте.
+- **Сборки** — на странице «Сборка», см. выше.
+- Лончеры 1.2.x обновляются до 1.3 сами (из `.zip` релиза). С 1.1.x `KaraLauncher.exe` нужно один раз заменить вручную.
 
 ## Требования
 
 - Windows 10 или 11, 64 бита; процессор с AVX2.
-- NVIDIA GeForce RTX 20-й серии и новее со свежим драйвером: нужны аппаратный RT (DXR) и Shader Model 6.6.
-- **Видеопамять: 16 ГБ не обязательно.** На страницу «Графика» добавлен «Профиль консоли»:
+- Видеокарта NVIDIA GeForce RTX 20-й серии и новее со свежим драйвером: нужны аппаратный RT (DXR) и Shader Model 6.6. Поддержку Radeon VODKA заявляет с версии 0.7.0; мы её не проверяли.
+- **Видеопамять: 16 ГБ не обязательно.** На странице «Графика» есть «Профиль консоли»:
   - **Xbox Series X** — для карт на 10 ГБ и больше;
   - **Xbox Series S** — для карт на 6–8 ГБ. Автор VODKA мерил на RTX 3070 8 ГБ с этим профилем в 1080p и DLSS «Качество»: пик видеопамяти 6–7,5 ГБ, около 33 кадров в секунду.
 
@@ -58,45 +74,50 @@
 
 | Папка или файл | Что это |
 | --- | --- |
-| `builds\VODKA-0.6.3\`, `builds\Bandaid-1.0.7\` | Сборки, их `cache\` (шейдеры), `logs\` и раскладка клавиш (`bindings.ini`, `controls.ini`) |
+| `builds\Vodka-0.7.0\`, `builds\Bandaid-1.0.7\`, `builds\Larp-v1.3.1\` … | Сборки, их `cache\` (шейдеры), `logs\`, раскладка клавиш и `BUILD.txt` (что и откуда поставлено) |
 | `data\` | Сейвы и настройки игры, общие для всех сборок |
 | `Saves\Vodka-auto\`, `Saves\Bandaid-auto\` | Копия `data\` перед каждым запуском, последние 10 |
+| `rtfix\` | RT-фиксы, которые лончер достал из себя или собрал, по SHA-256 исходного шейдера |
 | `downloads\` | Скачанные архивы; можно удалить |
 | `game-dir.txt`, `kara-launcher.txt` | Путь к игре и настройки лончера |
-| `KaraLauncher.old.exe` | Предыдущая версия лончера после самообновления; удаляется при следующем запуске |
+
+Удаление программы, поставленной из `.msi`, убирает только сам лончер, его ярлыки и файлы README/LICENSE. Сборки, сейвы и кэш остаются в папке: их можно удалить вручную.
 
 ## RT-фикс
 
-11 RT-шейдеров света и теней пересобраны так, что их лучи видят всю геометрию непрозрачной. Без этого обход непрозрачных кандидатов вешает видеокарты NVIDIA (`DXGI_ERROR_DEVICE_HUNG`). Цена: листва и стекло для этих лучей сплошные, поэтому RT-тени от них чуть плотнее. Исходники и команда сборки для обеих сборок — в [`rtfix/`](rtfix/README.md); то же исправление для Larp — [larpcity/larp#3813](https://github.com/larpcity/larp/pull/3813). Оригинальные шейдеры лончер сохраняет в `bin\shader-replace-orig`.
+11 RT-шейдеров света и теней пересобраны так, что их лучи видят всю геометрию непрозрачной. Без этого обход непрозрачных кандидатов вешает видеокарты NVIDIA (`DXGI_ERROR_DEVICE_HUNG`). Цена: листва и стекло для этих лучей сплошные, поэтому RT-тени от них чуть плотнее. Исходники и команда сборки — в [`rtfix/`](rtfix/README.md), готовые фиксы, которые лончер несёт в себе, — в [`rtfix/lib`](rtfix/lib/index.tsv). То же исправление для Larp — [larpcity/larp#3813](https://github.com/larpcity/larp/pull/3813). Оригинальные шейдеры лончер сохраняет в `bin\shader-replace-orig`.
 
 ## Сборка из исходников
 
 ```powershell
 .\build.ps1            # out\KaraLauncher.exe
-.\build.ps1 -Package   # и dist\KaraLauncher-<версия>.zip
+.\build.ps1 -Package   # и dist\<версия>\: .msi, .exe, .zip, SHA256SUMS.txt
 ```
 
-Нужен только компилятор C# из .NET Framework 4, он есть в любой Windows 10/11.
+Для exe нужен только компилятор C# из .NET Framework 4, он есть в любой Windows 10/11. Для `.msi` — WiX 5: `dotnet tool install --global wix --version 5.0.2`, затем `wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2`.
 
 ---
 
 ## English
 
-Kara Launcher is a one-window launcher for [VODKA](https://github.com/skuza-oss/vodka) and [Bandaid](https://github.com/dasidk/bandaid), PC ports based on [Larp](https://github.com/larpcity/larp). It downloads the official release of the build you pick and checks its SHA-256, installs what it needs (VODKA's runtimes through VODKA's own script; Bandaid ships its own), applies an RT fix on NVIDIA cards (without it RTX 40 cards hang), and starts the game. The interface is in Russian for now.
+Kara Launcher is a one-window launcher for [VODKA](https://github.com/skuza-oss/vodka), [Bandaid](https://github.com/dasidk/bandaid) and [Larp](https://github.com/larpcity/larp). Pick a port and its version: it downloads the official GitHub release and checks its SHA-256, installs what it needs (VODKA's runtimes through VODKA's own script; Bandaid and Larp ship theirs), applies an RT fix on NVIDIA cards (without it RTX 40 cards hang), carries key bindings and the shader cache over from the previous version, and starts the game. The interface is in Russian for now.
 
 **No game files are included.** You need your own dump of the game: the folder with `game_scarlett_master.exe`.
 
-1. Download `KaraLauncher-1.2.3.zip` from [Releases](https://github.com/alexander-zolkin/kara-launcher/releases/latest) and unpack it anywhere (about 6 GB free per build for it and its shader cache).
-2. Run `KaraLauncher.exe` (it is unsigned: SmartScreen → More info → Run anyway).
-3. Pick `game_scarlett_master.exe` in your game dump.
-4. Agree to download VODKA; Bandaid installs from the «Сборка» (Build) page. You can have both and switch on the home page.
-5. Press «ИГРАТЬ» (Play). The first start builds shaders for 15–20 minutes while the game waits at its menu (Bandaid about 14, VODKA about 20 minutes on a 20-thread CPU); later starts reach the world in under a minute.
+1. From [Releases](https://github.com/alexander-zolkin/kara-launcher/releases/latest) take either `KaraLauncher-<version>.msi` (installs for your user without admin rights, into `%LocalAppData%\Programs\Kara Launcher` or a folder you pick; Start menu and desktop shortcuts) or `KaraLauncher.exe` (no install: put it in a folder of its own, it keeps everything next to itself). Plan about 6 GB per build with its shader cache (up to 12 GB for VODKA 0.7).
+2. Run it (it is unsigned: SmartScreen → More info → Run anyway) and pick `game_scarlett_master.exe` in your game dump.
+3. Agree to download the newest VODKA; other ports and versions install from the «Сборка» (Build) page. You can have several and switch on the home page.
+4. Press «ИГРАТЬ» (Play). The first start builds shaders for 15–20 minutes while the game waits at its menu; later starts reach the world in under a minute.
 
-The «Управление» (Controls) page sets keyboard and mouse or controller only, mouse sensitivity, invert Y, keyboard driving, and rebinds the selected build's keys (click a key, press the new one); it writes VODKA's `bindings.ini` or Bandaid's `controls.ini` in the build's folder. In game the same is live under F10 → Controls.
+Ready-made RT fixes ship for VODKA 0.6.3 and 0.7.0 and Bandaid 1.0.7 (checked in game on an RTX 4080). For other versions the launcher builds the fix itself when the Windows SDK's `dxc.exe` is there; otherwise the build installs without it and NVIDIA cards get the sky light instead of the full RT light, which does not hang. Larp's fix is built that way and has not been checked in game.
 
-Updates: the launcher checks GitHub on start and, when there is a newer release, shows an «Обновить лончер» (Update launcher) button that downloads it, checks its SHA-256, replaces `KaraLauncher.exe` and restarts. When a new launcher pins a newer VODKA or Bandaid, it offers to update the build and carries the shader cache, logs and key bindings over. Going from 1.1.x to 1.2.0 needs the exe replaced by hand once.
+Updates: the launcher checks GitHub on start and offers a newer release; it downloads it and checks its SHA-256. An `.msi` install runs the next `.msi` (progress bar only), so Windows lists the new version; the portable exe replaces itself. Either way the launcher starts again with builds, saves and settings untouched. Launchers 1.2.x update to 1.3 by themselves.
 
-Requirements: Windows 10/11 x64, an AVX2 CPU, an NVIDIA RTX 20-series or newer card with a recent driver. 16 GB of VRAM is not required: the «Профиль консоли» (console profile) setting picks Xbox Series X for 10 GB and more or Xbox Series S for 6–8 GB cards (VODKA's author measured 6–7.5 GB peak on an RTX 3070 8 GB at 1080p); the first run picks Series S by itself on cards under 10 GB.
+The «Управление» (Controls) page sets keyboard and mouse or controller only, mouse sensitivity, invert Y, keyboard driving, and rebinds the selected build's keys; it writes VODKA's `bindings.ini` or Bandaid's `controls.ini` in the build's folder.
+
+Requirements: Windows 10/11 x64, an AVX2 CPU, an NVIDIA RTX 20-series or newer card with a recent driver (VODKA states Radeon support from 0.7.0; not checked by us). 16 GB of VRAM is not required: the «Профиль консоли» (console profile) setting picks Xbox Series X for 10 GB and more or Xbox Series S for 6–8 GB cards; the first run picks Series S by itself on cards under 10 GB.
+
+Uninstalling the `.msi` removes the launcher, its shortcuts and README/LICENSE only; builds, saves and the cache stay in its folder.
 
 ## Credits and license
 

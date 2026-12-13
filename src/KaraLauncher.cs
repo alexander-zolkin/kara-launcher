@@ -14,6 +14,14 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyTitle("Kara Launcher")]
+[assembly: System.Reflection.AssemblyProduct("Kara Launcher")]
+[assembly: System.Reflection.AssemblyDescription("Kara Launcher")]
+[assembly: System.Reflection.AssemblyCopyright("GPL-3.0, github.com/alexander-zolkin/kara-launcher")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.3.0")]
+
 static class App {
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
@@ -23,6 +31,10 @@ static class App {
         using (var dg = Graphics.FromHwnd(IntPtr.Zero)) UI.S = Math.Max(1f, dg.DpiX / 96f);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        int ii = Array.IndexOf(a, "--install");
+        if (ii >= 0 && ii + 2 < a.Length) { Environment.Exit(new MainForm().InstallHeadless(a[ii + 1], a[ii + 2])); return; }
+        int oi = Array.IndexOf(a, "--opq");
+        if (oi >= 0 && oi + 2 < a.Length) { int t, c; File.WriteAllText(a[oi + 2], OpaquePatch.Apply(File.ReadAllText(a[oi + 1]), out t, out c), new UTF8Encoding(false)); Environment.Exit(t > 0 ? 0 : 2); return; }
         System.Threading.Mutex one = null;
         if (Array.IndexOf(a, "--snapshot") < 0) {
             uint h = 2166136261; foreach (char ch in Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\').ToLowerInvariant()) { h ^= ch; h *= 16777619; }
@@ -48,6 +60,7 @@ static class App {
         if (Array.IndexOf(a, "--install-only") >= 0) { Environment.ExitCode = f.InstallHeadless(Array.IndexOf(a, "bandaid") >= 0 ? "bandaid" : "vodka"); GC.KeepAlive(one); return; }
         if (Array.IndexOf(a, "--install") >= 0) f.AutoInstall = true;
         int up = Array.IndexOf(a, "--updated"); if (up >= 0 && up + 1 < a.Length) f.UpdatedFrom = a[up + 1];
+        int uf = Array.IndexOf(a, "--update-failed"); if (uf >= 0 && uf + 1 < a.Length) f.UpdateFailed = a[uf + 1];
         if (Array.IndexOf(a, "--update") >= 0) f.AutoUpdate = true;
         if (Array.IndexOf(a, "--play") >= 0) f.Shown += (s, e) => f.PlayNow();
         if (Array.IndexOf(a, "--preload") >= 0) f.Shown += (s, e) => f.PreloadNow();
@@ -70,6 +83,11 @@ static class UI {
         try {
             string p = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"fonts\Yellowtail-Regular.ttf");
             if (File.Exists(p)) { pfc = new PrivateFontCollection(); pfc.AddFontFile(p); script = pfc.Families[0]; }
+            else using (var st = typeof(UI).Assembly.GetManifestResourceStream("fonts.Yellowtail-Regular.ttf")) if (st != null) {
+                var bytes = new byte[st.Length]; int got = 0; while (got < bytes.Length) { int n = st.Read(bytes, got, bytes.Length - got); if (n <= 0) break; got += n; }
+                IntPtr mem = Marshal.AllocCoTaskMem(bytes.Length); Marshal.Copy(bytes, 0, mem, bytes.Length);  // kept for the program's life: the collection reads it there
+                pfc = new PrivateFontCollection(); pfc.AddMemoryFont(mem, bytes.Length); script = pfc.Families[0];
+            }
         } catch { script = null; }
     }
     public static Font F(float size, FontStyle st = FontStyle.Regular) { Init(); return new Font(sans, size * 96f / 72f, st, GraphicsUnit.Pixel); }
@@ -101,13 +119,15 @@ static class UI {
         float mw = g.MeasureString(main, f).Width;
         if (mw > r.Width - 40) { Text(g, main, f, fg, r); return; }
         Text(g, main, f, fg, new RectangleF(r.X, r.Y, mw + 2, r.Height));
-        float x = r.X + mw + 2; bool pill = note == "новая";
+        float x = r.X + mw + 2; bool pill = note == "новая" || note.StartsWith("новая, ", StringComparison.Ordinal) || note.StartsWith("новая · ", StringComparison.Ordinal);
+        string rest = pill ? note.Substring(5).TrimStart(new[] { ',', ' ', '·' }) : ""; if (pill) note = "новая";
         using (var nf = F(pill ? 7.5f : 8.5f, pill ? FontStyle.Bold : FontStyle.Regular)) {
             if (pill) {
                 float nw = g.MeasureString(note, nf).Width;
                 var pr = new RectangleF(x + 4, r.Y + r.Height / 2 - 9, nw + 8, 18);
                 using (var p = Round(pr, 9)) using (var b = new SolidBrush(Color.FromArgb((int)(46 * a), Accent))) g.FillPath(b, p);
                 Text(g, note, nf, Color.FromArgb((int)(255 * a), Accent), pr, StringAlignment.Center);
+                if (rest.Length > 0) using (var rf = F(8.5f)) Text(g, rest, rf, Color.FromArgb((int)(255 * a), Muted), new RectangleF(pr.Right + 6, r.Y + 1, Math.Max(0f, r.Right - pr.Right - 6), r.Height));
             } else Text(g, note, nf, Color.FromArgb((int)(255 * a), Muted), new RectangleF(x + 2, r.Y + 1, Math.Max(0f, r.Right - x - 2), r.Height));
         }
     }
@@ -177,6 +197,8 @@ class DarkSelect : Smooth {
     public DarkSelect(string[] items) { Items.AddRange(items); sel = 0; Cursor = Cursors.Hand; Font = UI.F(10f); BackColor = UI.Card; openA = new Anim(this, 180); }
     public int SelectedIndex { get { return sel; } set { if (value < 0 || value >= Items.Count || value == sel) return; sel = value; Invalidate(); if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty); } }
     public string SelectedItem { get { return sel >= 0 && sel < Items.Count ? Items[sel] : ""; } }
+    // new items and a selection, without the change event (lists filled later: the builds, a port's versions)
+    public void Reset(List<string> items, int s) { Items.Clear(); Items.AddRange(items); sel = Items.Count == 0 ? -1 : Math.Max(0, Math.Min(s, Items.Count - 1)); Invalidate(); }
     protected override void OnPaint(PaintEventArgs e) {
         var g = e.Graphics; UI.Hq(g); g.Clear(BackColor); g.ScaleTransform(UI.S, UI.S);
         float o = UI.Ease(openA.V), h = Math.Max(UI.Ease(hovA.V), o);
@@ -336,7 +358,7 @@ class GlyphButton : Smooth {
 }
 
 class NavItem : Smooth {
-    public string Glyph, Label; public bool Selected; readonly Anim selA;
+    public string Glyph, Label; public bool Selected, Dot; readonly Anim selA;
     protected override bool Fades { get { return true; } }
     public NavItem(string glyph, string label) { Glyph = glyph; Label = label; Size = new Size(64, 62); Cursor = Cursors.Hand; BackColor = UI.Side; selA = new Anim(this, 220); }
     protected override void OnPaint(PaintEventArgs e) {
@@ -349,6 +371,7 @@ class NavItem : Smooth {
         Color c = UI.Mix(UI.Mix(UI.Muted, UI.Fg, hv), UI.Accent, sv);
         using (var f = UI.Icon(15f)) UI.Text(g, Glyph, f, c, new RectangleF(0, 8 - 2 * hv * (1 - sv), LW, 28), StringAlignment.Center);
         using (var f = UI.F(7.5f)) UI.Text(g, Label, f, UI.Mix(UI.Mix(UI.Muted, UI.Fg, hv), UI.Fg, sv), new RectangleF(0, 38, LW, 16), StringAlignment.Center);
+        if (Dot) using (var b = new SolidBrush(UI.Accent2)) g.FillEllipse(b, LW / 2 + 9, 7, 8, 8);
     }
 }
 class Sidebar : Smooth {
@@ -745,7 +768,7 @@ class TotalBadge : Smooth {
     }
 }
 class KeyHints : Smooth {
-    static readonly string[][] K = { new[] { "F9", "FPS и время кадра" }, new[] { "F10", "меню Larp" }, new[] { "F7", "вид от первого лица" }, new[] { "F8", "камера в машине" } };
+    static readonly string[][] K = { new[] { "F9", "FPS и время кадра" }, new[] { "F10", "меню порта" }, new[] { "F7", "вид от первого лица" }, new[] { "F8", "камера в машине" } };
     protected override void OnPaint(PaintEventArgs e) {
         var g = e.Graphics; UI.Hq(g); g.Clear(BackColor); g.ScaleTransform(UI.S, UI.S);
         float x = 0;
@@ -845,7 +868,7 @@ class Hero : Smooth {
         }
         using (var f = UI.D(50f, FontStyle.Bold)) UI.Text(g, "KARA", f, Color.White, new RectangleF(24, 56, 520, 84), StringAlignment.Near, StringAlignment.Center);
         using (var f = UI.Script(30f)) UI.Text(g, "Launcher", f, UI.Accent, new RectangleF(34, 128, 420, 56), StringAlignment.Near, StringAlignment.Center);
-        using (var f = UI.F(9.5f)) UI.Text(g, "Свой обход зависания RT на NVIDIA · VODKA и Bandaid", f, Color.FromArgb(210, UI.Fg), new RectangleF(34, 186, 600, 22));
+        using (var f = UI.F(9.5f)) UI.Text(g, "Свой обход зависания RT на NVIDIA · VODKA, Bandaid и Larp", f, Color.FromArgb(210, UI.Fg), new RectangleF(34, 186, 600, 22));
         float x = 34;
         using (var f = UI.F(8.5f, FontStyle.Bold))
             foreach (var c in Chips) {
@@ -863,8 +886,8 @@ class Page : Panel {
         Controls.Add(new Label { Text = sub, Font = UI.LF(9.5f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = false, Size = new Size(990, 22), Location = new Point(26, 42) });
     }
 }
-class MainForm : Form {
-    readonly string homeDir, dataDir, iniPath, prefsPath, verPath; string gameDir; bool legacy, snapshotting, installing; GlowButton installBtn, installBdBtn; Label gameLbl; static long vramMb; string larpDir; DarkSelect cVer; readonly List<string> verDirs = new List<string>(); Label cap; Card buildCard;
+partial class MainForm : Form {
+    readonly string homeDir, dataDir, iniPath, prefsPath, verPath; string gameDir; bool legacy, snapshotting; Label gameLbl; static long vramMb; string larpDir; DarkSelect cVer; readonly List<string> verDirs = new List<string>(); Label cap; Card buildCard;
     DarkSelect cPreset, cRes, cDlss, cFg, cDetail, cLight, cShadow, cWindow, cFps, cPrompts, cHang, cTaa, cKeep, cRefl, cMouse, cCap, cWait, cRr, cSharp, cExpo, cVib, cVign, cDof, cFlare, cHdr, cConsole; bool applying; Card picNote;
     Segmented seg; Hero hero; SessionCard session, histCard; SessionList histList; List<SessionStats> hist = new List<SessionStats>(); string histPath; TotalBadge totHome, totHist; Label status; GlowButton play, warm;
     readonly List<Page> pages = new List<Page>(); readonly List<NavItem> navs = new List<NavItem>();
@@ -872,19 +895,8 @@ class MainForm : Form {
     // RTDistantShadowTrace* (32_Tiled, TemporalUpsample4X32_Tiled, LeakPlug32_Tiled, LeakPlugTemporalUpsample4X32_Tiled): hung the 4080 in heavy/open spots (DRED 2026-12-06)
     const string DIST = "a1b20bc47e3c9597,17829ac71aab4e8d,e8c962358d862e3f,afeea48bbb9913ad";
     const int SB = 76, TB = 44;
-    public const string LauncherVersion = "1.2.4";
+    public const string LauncherVersion = "1.3.0";
     const string Repo = "alexander-zolkin/kara-launcher";
-    // the VODKA release the launcher installs, and Kara's RT fix built from its sources (rtfix/vodka-0.6.3 in the repository)
-    const string VodkaVer = "0.6.3";
-    const string VodkaZipUrl = "https://github.com/skuza-oss/vodka/releases/download/v0.6.3/vodka-win64.zip";
-    const string VodkaZipSha = "648141989cbd35a587e784c62411f35020a91a6a2b477e69dbe3951f2b952786";
-    const string RtfixUrl = "https://github.com/" + Repo + "/releases/download/v1.0.0/kara-rtfix-vodka-0.6.3.zip";
-    const string RtfixSha = "74eccab8f567c518151f09cd3e7edca9edab3a137ec31372c9c1b19e6962a3ba";
-    const string BandaidVer = "1.0.7";
-    const string BandaidZipUrl = "https://github.com/dasidk/bandaid/releases/download/1.0.7/bandaid-20261208.zip";
-    const string BandaidZipSha = "ab34d551f3f79358fa71102575dfc16686815bd15f6e1226610c179d08339842";
-    const string RtfixBdUrl = "https://github.com/" + Repo + "/releases/download/v1.1.0/kara-rtfix-bandaid-1.0.7.zip";
-    const string RtfixBdSha = "b641efc49c18968bb11d3e77cde1774720ec9fe59f6526147cb0df42981a75c5";
     // Bandaid's scripts\launch.ps1 switches (efa018b) but LARP_PERF_OVERLAY and LARP_CONTROLS
     const string BDSW = "LARP_DEFER=1;LARP_DEFER_WORKERS=8;LARP_INSN_RECORD=1;LARP_D3D12_BACKGROUND=0;LARP_PATCH_CLZERO=1;LARP_FEED_COPY=unlocked;LARP_HEAP_LOOKS=lean;LARP_HEAP_AHEAD=1;LARP_FEED_SEND=prepared;LARP_TRIM=1;LARP_QOS=high;LARP_REPLAY=lean;LARP_EXEC_BATCH=1;LARP_OPUS=lib;LARP_INFLATE=libdeflate;LARP_PIECES=fast;LARP_PIECES_TAKE=apart;LARP_TEX_AHEAD=1;LARP_OVERLAY_THREAD=1;LARP_CHAIN_PRIO=title;LARP_LOCK_BOOST=1;LARP_CORES=smt;LARP_XLATE_PLACE=slow-first;LARP_NO_BOOST=1;LARP_ARENA_KEEP=256;LARP_HOST_DEDUPE=1;LARP_EXEC_HELP=1;LARP_COPY_FAST=1;LARP_VIEW_LEAKS=1;LARP_VIEW_FINISH_GUARD=1;LARP_AUDIO_MIX_UNLOCK=1;LARP_APU_AHEAD=1;LARP_DSP_AHEAD=1;LARP_MADE_YIELD=1;LARP_CARD_MARKS=lists;LARP_MESH_WARM=1;LARP_PIPE_SKIP=wide;LARP_COMPILE_ASYNC=1;LARP_INPLACE=1;LARP_MOUSE_THREAD=1;LARP_MENU=imgui;LARP_AUDIO_HELPER=fast;LARP_WARM=used;LARP_BACKBUFFER_BUDGET=fit;LARP_DRIVER_CACHE_TRIM=1;LARP_COPY_SLABS=1;LARP_ONE_MAKER=1;LARP_BUFFER_AHEAD=1;LARP_PLANE_COMPOSITE=1;LARP_HEAP_COPY_COMPACT=1";
 
@@ -918,6 +930,7 @@ class MainForm : Form {
         Controls.Add(side);
         string[][] nav = { new[] { "\uE80F", "Главная" }, new[] { "\uE7F4", "Графика" }, new[] { "\uE706", "Свет и RT" }, new[] { "\uE790", "Картинка" }, new[] { "\uE7FC", "Игра" }, new[] { "\uE946", "Сборка" }, new[] { "\uE81C", "История" }, new[] { "\uE765", "Управление" } };
         for (int i = 0; i < nav.Length; i++) { int idx = i; var n = new NavItem(nav[i][0], nav[i][1]) { Location = new Point(6, 84 + i * 66) }; n.Click += (s, e) => ShowPage(idx); navs.Add(n); side.Controls.Add(n); }
+        buildNav = navs[5];
         var logsBtn = new NavItem("\uE8B7", "Логи") { Location = new Point(6, 720 - 76) };
         logsBtn.Click += (s, e) => { Directory.CreateDirectory(Path.Combine(larpDir, "logs")); Process.Start("explorer.exe", Path.Combine(larpDir, "logs")); };
         side.Controls.Add(logsBtn);
@@ -1015,23 +1028,19 @@ class MainForm : Form {
         SettingCard(gm, 24, 82, "FPS на экране", "Оверлей Larp (F9)", cFps); SettingCard(gm, 534, 82, "Подсказки кнопок", "Какие иконки показывать", cPrompts);
         SettingCard(gm, 24, 182, "Если игра замрёт", "Сторожевой таймер игры", cHang); SettingCard(gm, 534, 182, "Лимит кадров", "Ровнее кадры — меньше рывков", cCap); SettingCard(gm, 24, 282, "Новый шейдер в игре", "Рывок или объект чуть позже", cWait);
 
-        var ab = pages[5]; ab.Header("Сборка", "Kara Launcher " + LauncherVersion + " ставит официальные VODKA и Bandaid и накладывает на NVIDIA RT-фикс Kara. Сборка выбирается на главной.");
-        ab.Controls.Add(new Card { Location = new Point(24, 82), Size = new Size(486, 236), Title = "Что делает лончер",
-            Desc = "•  Скачивает официальные релизы VODKA " + VodkaVer + " (skuza-oss/vodka) и Bandaid " + BandaidVer + " (dasidk/bandaid) и сверяет их SHA-256.\n\n•  К VODKA ставит D3D12, DLSS, Streamline, FSR и SDL3 его официальным скриптом; у Bandaid всё это уже в архиве.\n\n•  На NVIDIA меняет 11 RT-шейдеров света и теней на версии с непрозрачными лучами: без этого RTX 40 виснет (larpcity/larp #3813). Оригиналы — в shader-replace-orig.\n\n•  Файлов игры в лончере нет: нужен свой дамп." });
-        buildCard = new Card { Location = new Point(534, 82), Size = new Size(486, 236), Title = BuildTitle(larpDir), Desc = BuildText(larpDir) }; ab.Controls.Add(buildCard);
-        installBtn = new GlowButton { Text = "Установить VODKA " + VodkaVer, Glyph = "\uE896", Primary = false, Font = UI.F(10f, FontStyle.Bold), Location = new Point(24, 338), Size = new Size(250, 52) };
-        installBtn.Click += (s, e) => StartInstall("vodka"); ab.Controls.Add(installBtn);
-        installBdBtn = new GlowButton { Text = "Установить Bandaid " + BandaidVer, Glyph = "\uE896", Primary = false, Font = UI.F(10f, FontStyle.Bold), Location = new Point(24, 404), Size = new Size(250, 52) };
-        installBdBtn.Click += (s, e) => StartInstall("bandaid"); ab.Controls.Add(installBdBtn);
-        var gdb = new GlowButton { Text = "Папка игры…", Glyph = "\uE838", Primary = false, Font = UI.F(10f, FontStyle.Bold), Location = new Point(290, 338), Size = new Size(200, 52) };
+        var ab = pages[5]; ab.Header("Сборка", "Порт и версия: лончер сам скачает и поставит. Между установленными сборками выбирай на главной."); AddPortCard(ab);
+        ab.Controls.Add(new Card { Location = new Point(24, 250), Size = new Size(486, 236), Title = "Что делает лончер",
+            Desc = "•  Ставит официальные релизы VODKA (skuza-oss/vodka), Bandaid (dasidk/bandaid) и Larp (larpcity/larp) с GitHub и сверяет их SHA-256.\n\n•  К VODKA ставит D3D12, DLSS, Streamline и FSR её официальным скриптом; у Bandaid и Larp всё это уже в архиве.\n\n•  На NVIDIA меняет 11 RT-шейдеров света и теней на версии с непрозрачными лучами: без этого RTX 40 виснет (larpcity/larp #3813). Оригиналы — в shader-replace-orig.\n\n•  Файлов игры в лончере нет: нужен свой дамп." });
+        buildCard = new Card { Location = new Point(534, 250), Size = new Size(486, 236), Title = BuildTitle(larpDir), Desc = BuildText(larpDir) }; ab.Controls.Add(buildCard);
+        var gdb = new GlowButton { Text = "Папка игры…", Glyph = "\uE838", Primary = false, Font = UI.F(10f, FontStyle.Bold), Location = new Point(24, 506), Size = new Size(230, 52) };
         gdb.Click += (s, e) => AskGameDir(); ab.Controls.Add(gdb);
-        var gh = new GlowButton { Text = "RT-фикс: PR #3813", Glyph = "\uE8A7", Primary = false, Font = UI.F(10f, FontStyle.Bold), Location = new Point(534, 338), Size = new Size(230, 52) };
+        var gh = new GlowButton { Text = "RT-фикс: PR #3813", Glyph = "\uE8A7", Primary = false, Font = UI.F(10f, FontStyle.Bold), Location = new Point(534, 506), Size = new Size(230, 52) };
         gh.Click += (s, e) => { try { Process.Start("https://github.com/larpcity/larp/pull/3813"); } catch { } };
         ab.Controls.Add(gh);
-        var rp = new GlowButton { Text = "Лончер на GitHub", Glyph = "\uE774", Primary = false, Font = UI.F(10f, FontStyle.Bold), Location = new Point(780, 338), Size = new Size(240, 52) };
+        var rp = new GlowButton { Text = "Лончер на GitHub", Glyph = "\uE774", Primary = false, Font = UI.F(10f, FontStyle.Bold), Location = new Point(780, 506), Size = new Size(240, 52) };
         rp.Click += (s, e) => { try { Process.Start("https://github.com/" + Repo); } catch { } };
         ab.Controls.Add(rp);
-        gameLbl = new Label { Font = UI.LF(9f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = false, Size = new Size(730, 48), Location = new Point(290, 408) };
+        gameLbl = new Label { Font = UI.LF(9f), ForeColor = UI.Muted, BackColor = UI.Bg, AutoSize = false, Size = new Size(996, 48), Location = new Point(26, 574) };
         ab.Controls.Add(gameLbl); UpdateGameLabel();
 
         BuildControlsPage(pages[7]);
@@ -1045,6 +1054,10 @@ class MainForm : Form {
         seg.SelectedIndexChanged += (s, e) => { if (applying) return; int[] map = { 1, 2, 3, 4, 0 }; cPreset.SelectedIndex = map[seg.SelectedIndex]; };
         foreach (var c in new[] { cRes, cDlss, cFg, cDetail, cLight, cShadow }) c.SelectedIndexChanged += (s, e) => { if (!applying && cPreset.SelectedIndex != 0) { applying = true; cPreset.SelectedIndex = 0; applying = false; SyncSeg(); } UpdateChips(); };
         foreach (var c in new[] { cTaa, cWindow, cFps, cPrompts, cHang, cKeep, cRefl, cMouse, cCap, cWait, cRr, cSharp, cExpo, cVib, cVign, cDof, cFlare, cHdr, cConsole }) c.SelectedIndexChanged += (s, e) => UpdateChips();
+        // mouse and keyboard on: key-cap prompts instead of a pad's icons (Auto is left: it shows the keys while they are used);
+        // off: the pad's icons picked before. Not while prefs load, so a saved pair stays as it was
+        int padPrompts = 0;
+        cMouse.SelectedIndexChanged += (s, e) => { if (applying) return; if (cMouse.SelectedIndex == 1) { if (cPrompts.SelectedIndex <= 1) { padPrompts = cPrompts.SelectedIndex; cPrompts.SelectedIndex = 2; } } else if (cPrompts.SelectedIndex == 2) cPrompts.SelectedIndex = padPrompts; };
         LoadPrefs(); SyncSeg(); UpdateChips(); UpdatePicNote(); RefreshSession();
         ctlReady = true; BuildBindRows();  // the page shows the build file's mouse settings, and writes its changes from now on
         if (UI.S != 1f) Scale(new SizeF(UI.S, UI.S));
@@ -1087,14 +1100,21 @@ class MainForm : Form {
         var m = Regex.Match(Path.GetFileName(dir), @"(\d+)\.(\d+)\.(\d+)");
         return m.Success ? long.Parse(m.Groups[1].Value) * 1000000 + long.Parse(m.Groups[2].Value) * 1000 + long.Parse(m.Groups[3].Value) : 0;
     }
-    static string VerName(string dir) { string n = Path.GetFileName(dir); if (n.StartsWith("Vodka", StringComparison.OrdinalIgnoreCase)) return "VODKA" + n.Substring(5).Replace("-", " "); if (n.StartsWith("Bandaid-", StringComparison.OrdinalIgnoreCase)) return "Bandaid " + n.Substring(8); return n.Replace("Larp-v", "Larp ").Replace("Larp-", "Larp "); }
+    static string VerName(string dir) {
+        string v = BuildVersion(dir);
+        if (IsVodka(dir)) return "VODKA" + (v.Length > 0 ? " " + v : "");
+        if (IsBandaid(dir)) return "Bandaid" + (v.Length > 0 ? " " + v : "");
+        return Path.GetFileName(dir).Replace("Larp-v", "Larp ").Replace("Larp-", "Larp ");
+    }
     static bool IsBandaid(string dir) { return File.Exists(Path.Combine(dir, @"bin\bandaid.exe")); }
     static bool IsVodka(string dir) { return File.Exists(Path.Combine(dir, @"bin\vodka.exe")); }
     static string BuildTitle(string dir) { return IsBandaid(dir) ? "Сборка Bandaid" : IsVodka(dir) ? "Сборка VODKA" : File.Exists(Path.Combine(dir, @"bin\larp.exe")) ? "Официальная сборка" : "Сборка не установлена"; }
     string VerLabel(string dir) {
-        string s = VerName(dir); if (IsBandaid(dir)) return s + (legacy || File.Exists(Path.Combine(dir, @"bin\shader-replace-orig\3592426e3e9142d8.compute.dxil")) ? "  · RT-фикс Kara" : ""); if (IsVodka(dir)) return VerName(dir) + (legacy || File.Exists(Path.Combine(dir, @"bin\shader-replace-orig\3592426e3e9142d8.compute.dxil")) ? "  · RT-фикс Kara" : "");
-        if (verDirs.Count > 1 && dir == verDirs[0]) s += "  · новая";
-        if (!File.Exists(Path.Combine(dir, @"bin\larp-kara.exe"))) s += "  · без сборки Kara";
+        string s = VerName(dir); bool? rt = RtMarker(dir); var pd = PortDef.Of(dir);
+        var same = pd == null ? new List<string>() : InstalledOf(pd); bool newest = same.Count > 1 && string.Equals(same[0], dir, StringComparison.OrdinalIgnoreCase);
+        if (IsBandaid(dir) || IsVodka(dir)) return s + "  · " + (newest ? "новая, " : "") + (rt == false ? "без RT-фикса" : "RT-фикс Kara");
+        if (newest) s += "  · новая";
+        if (!File.Exists(Path.Combine(dir, @"bin\larp-kara.exe"))) s += rt == true ? "  · RT-фикс Kara" : "  · без сборки Kara";
         return s;
     }
     static string BuildText(string dir) { try { var bt = Path.Combine(dir, "BUILD.txt"); if (File.Exists(bt)) return string.Join("\n", File.ReadAllLines(bt)); } catch { } return IsBandaid(dir) || IsVodka(dir) || File.Exists(Path.Combine(dir, @"bin\larp.exe")) ? "BUILD.txt не найден" : "Нажми «Установить VODKA» ниже: лончер скачает официальный релиз, поставит к нему всё нужное и наложит RT-фикс."; }
@@ -1123,7 +1143,7 @@ class MainForm : Form {
         picNote.Desc = IsBandaid(larpDir)
             ? "Выбран Bandaid — работают все настройки на этой странице.\n\nRay Reconstruction на замере стоил 3–6% FPS, а днём на набережной разницы в картинке видно не было. Пробовать стоит ночью, в дождь и там, где много отражений."
             : IsVodka(larpDir) ? "Выбран VODKA — работают Ray Reconstruction, резкость, виньетка, глубина резкости и HDR.\n\nЭкспозиция, насыщенность и блики в VODKA не настраиваются."
-            : "Выбран " + VerName(larpDir) + " — работают резкость, экспозиция и HDR.\n\nRay Reconstruction, виньетка и глубина резкости есть в Bandaid и VODKA, насыщенность и блики — только в Bandaid (сборка выбирается на главной, в списке «Версия Larp»).";
+            : "Выбран " + VerName(larpDir) + " — работают резкость, экспозиция и HDR.\n\nRay Reconstruction, виньетка и глубина резкости есть в Bandaid и VODKA, насыщенность и блики — только в Bandaid (сборка выбирается на главной, в списке «Сборка»).";
         picNote.Invalidate();
     }
     void RefreshSession() { try { hist = SessionHistory.Scan(histPath, Sources()); } catch { } ShowSession(0); UpdateTotals(); }
@@ -1135,11 +1155,16 @@ class MainForm : Form {
 
     List<LogSource> Sources() {
         var l = new List<LogSource>();
-        foreach (var d in verDirs) { string v = Regex.Match(Path.GetFileName(d), @"\d+(\.\d+)+").Value; l.Add(new LogSource { Dir = Path.Combine(d, "logs"), Pattern = "play*.log", Ver = v.Length > 0 ? v : Path.GetFileName(d) }); }
+        foreach (var d in verDirs) {
+            string v = Regex.Match(Path.GetFileName(d), @"\d+(\.\d+)+").Value, ver = v.Length > 0 ? v : Path.GetFileName(d);
+            // VODKA and Bandaid in versioned folders keep their port's name (a bare number is Larp in the history)
+            if ((IsVodka(d) || IsBandaid(d)) && v.Length > 0) ver = (IsVodka(d) ? "Vodka " : "Bandaid ") + v;
+            l.Add(new LogSource { Dir = Path.Combine(d, "logs"), Pattern = "play*.log", Ver = ver });
+        }
         try { var parent = Directory.GetParent(homeDir); if (parent != null) foreach (var d in parent.GetDirectories("Darner*")) l.Add(new LogSource { Dir = Path.Combine(d.FullName, @"profile\logs"), Pattern = "darner-play*.log", Ver = "Darner", Darner = true, Tag = d.Name.Replace("Darner-v", "Darner ").Replace("Darner-", "Darner ") }); } catch { }
         return l;
     }
-    static string Port(SessionStats s) { return Regex.IsMatch(s.Ver, @"^\d") ? "Larp" : s.Ver; }
+    static string Port(SessionStats s) { return Regex.IsMatch(s.Ver, @"^\d") ? "Larp" : Regex.Replace(s.Ver, @"\s+v?\d+(\.\d+)+$", ""); }
     // minutes covered by the sessions, overlaps counted once (two logs of one evening may overlap: a hung run left open beside a new one)
     static double Union(List<SessionStats> l) {
         var iv = new List<KeyValuePair<DateTime, DateTime>>(); foreach (var s in l) if (s.End > s.Start) iv.Add(new KeyValuePair<DateTime, DateTime>(s.Start, s.End));
@@ -1167,6 +1192,7 @@ class MainForm : Form {
     static string Plural(int n, string one, string few, string many) { int a = n % 100, b = n % 10; return a >= 11 && a <= 14 ? many : b == 1 ? one : b >= 2 && b <= 4 ? few : many; }
     public void Snapshot(string dir) {
         snapshotting = true; Anim.Off = true;
+        LoadReleasesNow();
         var sps = new[] { cVer, cLight, cExpo };
         for (int k = 0; k < sps.Length; k++) {
             var dlp = new DropList(sps[k].Items, sps[k].SelectedIndex) { Font = sps[k].Font, Size = new Size(sps[k].Width, DropList.HeightFor(sps[k].Items.Count)) };
@@ -1240,6 +1266,8 @@ class MainForm : Form {
             if (cFps.SelectedIndex == 0) env["LARP_PERF_OVERLAY"] = "1";
             env["LARP_STACKS_AT_KILL"] = "1";
             if (cInput.SelectedIndex == 0) { env["LARP_CONTROLS"] = "pad"; env["LARP_MAP_MOUSE"] = "0"; env["LARP_MOUSE_CAMERA"] = "0"; }
+            // VODKA has no LARP_CONTROLS: its mouse and keyboard go off with LARP_MNK=0
+            if (vd && cMouse.SelectedIndex == 0) env["LARP_MNK"] = "0";
             env["LARP_AUDIO_LOCK"] = "1"; if (cWait.SelectedIndex == 0) env["LARP_PIPELINE_WAIT_MS"] = "8";
             if (cHang.SelectedIndex == 0) env["LARP_TITLE_WATCHDOG"] = "0";
             if (bd) {
@@ -1292,7 +1320,12 @@ class MainForm : Form {
             if (k) env["LARP_RT_LOG_VIEWS"] = "1";
             int li = cLight.SelectedIndex;
             // Bandaid: the #3813 opaque rays are built into its shader-replace; sky light / no RT = the RT light and distant shadow programs skipped
+            bool? rtm = RtMarker(larpDir); bool noFix = false;
+            // a build the launcher installed without the RT fix: the full RT light would hang an RTX 40, so it plays with the sky light
+            if ((bd || vd) && rtm == false && gpuNvidia && (li == 0 || li == 3)) { li = 1; noFix = true; }
             if (bd || vd) { env["LARP_SHADER_REPLACE"] = repl; if (li == 3) env["LARP_D3D12_DRED"] = "1"; else if (li == 1 || li == 2) env["LARP_SKIP_PIPELINES"] = SIX + "," + DIST; }
+            // an official Larp the launcher installed with the RT fix in its own shader-replace: the full light, as in VODKA and Bandaid
+            else if (!k && rtm == true && (li == 0 || li == 3)) { env["LARP_SHADER_REPLACE"] = repl; if (li == 3) env["LARP_D3D12_DRED"] = "1"; }
             else if ((li == 0 || li == 3) && k && opq) { env["LARP_SHADER_REPLACE"] = kara; if (li == 3) env["LARP_D3D12_DRED"] = "1"; }
             else if (li == 2 && k) { env["LARP_SHADER_REPLACE"] = repl; env["LARP_HOST_RT"] = "0"; }
             else if (k) { env["LARP_SHADER_REPLACE"] = repl; env["LARP_RT_EMPTY_FOR"] = SIX + "," + DIST; if (li == 3) env["LARP_D3D12_DRED"] = "1"; }
@@ -1301,7 +1334,10 @@ class MainForm : Form {
             string log = Path.Combine(logs, preload ? "preload.log" : "play.log");
             if (!preload) RotatePlayLog(logs, log);
             if (!preload) try { File.WriteAllText(Path.Combine(logs, "play.kara.txt"), "light=" + li + " cap=" + env["LARP_FRAME_RATE"] + (env.ContainsKey("LARP_UPSCALER") || env.ContainsKey("LARP_RR") ? " rr=1" : "")); } catch { }
-            if (preload) { env["LARP_PRELOAD"] = "1"; env.Remove("LARP_TITLE_WATCHDOG"); }
+            // the warm button: older builds make every pipeline and exit by themselves (LARP_PRELOAD); VODKA 0.7+ has no LARP_PRELOAD:
+            // it starts as for play, without frame generation, and is closed once its menu hold is over (WatchVodkaWarm)
+            bool vwarm = preload && VodkaPrepares(larpDir);
+            if (preload) { if (vwarm) env["LARP_FRAME_GENERATION"] = "off"; else env["LARP_PRELOAD"] = "1"; env.Remove("LARP_TITLE_WATCHDOG"); }
             var psi = new ProcessStartInfo(exe, "run \"" + title + "\" --execute" + (cConsole.SelectedIndex == 1 ? " --console series-s" : "") + " -- -skipToIIS");
             psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.WorkingDirectory = larpDir; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
             foreach (System.Collections.DictionaryEntry de in Environment.GetEnvironmentVariables()) { string key = (string)de.Key; if (key.StartsWith("LARP_", StringComparison.OrdinalIgnoreCase)) psi.EnvironmentVariables.Remove(key); }
@@ -1316,7 +1352,10 @@ class MainForm : Form {
             DataReceivedEventHandler toLog = (s2, e2) => { lock (logW) { try { if (e2.Data != null) logW.WriteLine(e2.Data); else if (++ended == 2) logW.Dispose(); } catch { } } };
             proc.OutputDataReceived += toLog; proc.ErrorDataReceived += toLog; proc.BeginOutputReadLine(); proc.BeginErrorReadLine();
             if (bd && preload) WatchBandaidWarm(log, proc);
+            if (vwarm) WatchVodkaWarm(log);
             status.Text = preload ? "Прогрев идёт: окно игры закроется само, когда всё соберётся." : bd ? "Bandaid запущен, копия сейвов — в Saves\\Bandaid-auto. Приятной игры!" : vd ? "VODKA запущен, копия сейвов — в Saves\\Vodka-auto. Приятной игры!" : "Игра запущена. Приятной игры!";
+            if (vwarm) status.Text = "Прогрев VODKA: игра собирает пайплайны (счётчик в её окне) и закроется сама. Первый раз после обновления VODKA это долго.";
+            if (noFix) status.Text += " Без RT-фикса Kara — включён «Свет неба».";
             if (!File.Exists(iniPath) && (cDetail.SelectedIndex != 0 || cRefl.SelectedIndex != 0 || cShadow.SelectedIndex != 0))
                 status.Text += " Детали, отражения и подсветка теней сработают со второго запуска: файл настроек игра создаёт при первом.";
             play.Enabled = false; warm.Enabled = false; play.Invalidate(); warm.Invalidate();
@@ -1589,8 +1628,8 @@ class MainForm : Form {
             foreach (var part in v.Split('|')[0].Split(',')) if (part.Trim().Equals(k, StringComparison.OrdinalIgnoreCase)) { hit.Add("«" + row[1] + "»"); break; }
         }
         return hit.Count == 0 ? null : string.Join(", ", hit.ToArray());
-    }    // ---- the launcher updating itself from its GitHub releases, and its builds to the versions it pins ----
-    GlowButton updBtn; string updVersion, updUrl, updSha; public string UpdatedFrom; public bool AutoUpdate;
+    }    // ---- the launcher updating itself from its GitHub releases: the zip's exe in place of its own, or, installed from the .msi, the next .msi ----
+    GlowButton updBtn; string updVersion, updUrl, updSha, updMsiUrl, updMsiSha; public string UpdatedFrom, UpdateFailed; public bool AutoUpdate;
     static string Str(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : ""; }
     static string GetText(string url) {
         var req = (HttpWebRequest)WebRequest.Create(url);
@@ -1612,31 +1651,43 @@ class MainForm : Form {
             if (asked && said != null) { try { BeginInvoke((Action)(() => { status.Text = said; })); } catch { } }
         });
         th.IsBackground = true; th.Start();
-    }
-    // the latest release, offered when it is newer and has this release's package with a checksum: null then, else what --update says
+    }    // the latest release, offered when it is newer and has this release's package with a checksum: null then, else what --update says
     string LookForUpdate() {
         ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
         var rel = new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(GetText("https://api.github.com/repos/" + Repo + "/releases/latest")) as Dictionary<string, object>;
         string tag = Str(rel, "tag_name").TrimStart('v', 'V');
         Version have = new Version(LauncherVersion), got;
         if (!Version.TryParse(tag, out got) || got <= have) return "Обновлений нет: Kara Launcher " + LauncherVersion + " — последняя версия.";
-        string url = null, sha = null, sums = null, zipName = null;
+        string url = null, sha = null, sums = null, msiUrl = null, msiSha = null, zipName = "KaraLauncher-" + tag + ".zip", msiName = "KaraLauncher-" + tag + ".msi";
         object assetsObj; rel.TryGetValue("assets", out assetsObj);
         var assets = assetsObj as System.Collections.IEnumerable;
         if (assets != null) foreach (var o in assets) {
             var a = o as Dictionary<string, object>; string name = Str(a, "name");
             if (name == "SHA256SUMS.txt") sums = Str(a, "browser_download_url");
-            if (!string.Equals(name, "KaraLauncher-" + tag + ".zip", StringComparison.OrdinalIgnoreCase)) continue;  // this release's own package only
-            zipName = name; url = Str(a, "browser_download_url");
-            var dm = Regex.Match(Str(a, "digest"), "^sha256:([0-9a-fA-F]{64})$"); if (dm.Success) sha = dm.Groups[1].Value.ToLowerInvariant();
+            bool zip = string.Equals(name, zipName, StringComparison.OrdinalIgnoreCase), msi = string.Equals(name, msiName, StringComparison.OrdinalIgnoreCase);
+            if (!zip && !msi) continue;  // this release's own packages only
+            var dm = Regex.Match(Str(a, "digest"), "^sha256:([0-9a-fA-F]{64})$"); string dg = dm.Success ? dm.Groups[1].Value.ToLowerInvariant() : null;
+            if (zip) { url = Str(a, "browser_download_url"); sha = dg; } else { msiUrl = Str(a, "browser_download_url"); msiSha = dg; }
         }
-        if (url != null && sha == null && sums != null) {
-            var m = Regex.Match(GetText(sums), @"(?im)^([0-9a-f]{64})\s+\*?" + Regex.Escape(zipName) + @"\s*$");
-            if (m.Success) sha = m.Groups[1].Value.ToLowerInvariant();
+        if (((url != null && sha == null) || (msiUrl != null && msiSha == null)) && sums != null) {
+            string text = GetText(sums);
+            var m = Regex.Match(text, @"(?im)^([0-9a-f]{64})\s+\*?" + Regex.Escape(zipName) + @"\s*$"); if (url != null && sha == null && m.Success) sha = m.Groups[1].Value.ToLowerInvariant();
+            m = Regex.Match(text, @"(?im)^([0-9a-f]{64})\s+\*?" + Regex.Escape(msiName) + @"\s*$"); if (msiUrl != null && msiSha == null && m.Success) msiSha = m.Groups[1].Value.ToLowerInvariant();
         }
-        if (url == null || sha == null) return "Kara Launcher " + tag + " вышел без пакета с контрольной суммой: вслепую не ставлю.";  // nothing is installed blind
-        BeginInvoke((Action)(() => OfferLauncherUpdate(tag, url, sha)));
+        if (sha == null) url = null;
+        if (msiSha == null) msiUrl = null;
+        if (url == null && !(msiUrl != null && InstalledByMsi())) return "Kara Launcher " + tag + " вышел без пакета с контрольной суммой: вслепую не ставлю.";  // nothing is installed blind
+        BeginInvoke((Action)(() => { updMsiUrl = msiUrl; updMsiSha = msiSha; OfferLauncherUpdate(tag, url, sha); }));
         return null;
+    }
+    // put here by the .msi: its registry value names this folder (a portable copy elsewhere updates itself as before)
+    bool InstalledByMsi() {
+        try {
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Kara Launcher")) {
+                string d = k == null ? null : Convert.ToString(k.GetValue("InstallDir"));
+                return !string.IsNullOrEmpty(d) && string.Equals(Path.GetFullPath(d).TrimEnd('\\'), Path.GetFullPath(homeDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+            }
+        } catch { return false; }
     }
     void OfferLauncherUpdate(string ver, string url, string sha) {
         updVersion = ver; updUrl = url; updSha = sha;
@@ -1650,16 +1701,16 @@ class MainForm : Form {
         else { try { File.WriteAllText(skip, ver); } catch { } }
     }
     void SelfUpdate() {
-        if (updUrl == null || installing) return;
+        if ((updUrl == null && updMsiUrl == null) || installing) return;
         if (GameRunning()) { status.Text = "Сначала закрой игру, потом «Обновить лончер»."; return; }
         installing = true; SetInstallButtons(false); updBtn.Enabled = false; updBtn.Invalidate(); ShowPage(0);
-        string ver = updVersion, url = updUrl, sha = updSha;
+        string ver = updVersion, url = updUrl, sha = updSha, msiUrl = updMsiUrl, msiSha = updMsiSha;
         var th = new System.Threading.Thread(() => {
             string err = null;
-            try { DoSelfUpdate(ver, url, sha); } catch (Exception ex) { err = ex.Message; }
+            try { if (msiUrl != null && InstalledByMsi()) DoMsiUpdate(ver, msiUrl, msiSha); else DoSelfUpdate(ver, url, sha); } catch (Exception ex) { err = ex.Message; }
             try {
                 BeginInvoke((Action)(() => {
-                    if (err == null) { Application.Exit(); return; }  // the new launcher has started
+                    if (err == null) { Application.Exit(); return; }  // the new launcher has started, or the installer starts it
                     installing = false; SetInstallButtons(true); updBtn.Enabled = true; updBtn.Invalidate();
                     status.Text = "Обновление не удалось: " + err;
                     MessageBox.Show(this, "Обновление лончера не удалось:\n\n" + err, "Kara Launcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -1667,8 +1718,8 @@ class MainForm : Form {
             } catch { }
         });
         th.IsBackground = true; th.Start();
-    }
-    void DoSelfUpdate(string ver, string url, string sha) {
+    }    void DoSelfUpdate(string ver, string url, string sha) {
+        if (url == null) throw new Exception("у релиза нет пакета KaraLauncher-" + ver + ".zip");
         ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
         string dl = Path.Combine(homeDir, "downloads"); Directory.CreateDirectory(dl);
         string zip = Path.Combine(dl, "KaraLauncher-" + ver + ".zip");
@@ -1695,35 +1746,41 @@ class MainForm : Form {
         try { Process.Start(new ProcessStartInfo(exe, "--updated " + LauncherVersion) { UseShellExecute = false, WorkingDirectory = homeDir }); }
         catch { try { File.Move(exe, staged); File.Move(old, exe); } catch { } throw; }
     }
+    // installed from the .msi: the next .msi upgrades it (Windows' list of programs shows the new version), then starts it.
+    // A small PowerShell waits for this launcher to close, runs the installer with a progress bar only, and starts the launcher again
+    void DoMsiUpdate(string ver, string url, string sha) {
+        ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+        string dl = Path.Combine(homeDir, "downloads"); Directory.CreateDirectory(dl);
+        string msi = Path.Combine(dl, "KaraLauncher-" + ver + ".msi");
+        Fetch(url, msi, sha, "Kara Launcher " + ver);
+        string home = Path.GetFullPath(homeDir).TrimEnd('\\'), exe = Path.Combine(home, "KaraLauncher.exe"), log = Path.Combine(dl, "KaraLauncher-" + ver + "-msi.log");
+        Func<string, string> q = t => "'" + t.Replace("'", "''") + "'";
+        string ps = "$ErrorActionPreference='SilentlyContinue'; Wait-Process -Id " + Process.GetCurrentProcess().Id + " -Timeout 60; "
+            + "$p = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\\msiexec.exe') -ArgumentList @('/i', ('\"' + " + q(msi) + " + '\"'), '/passive', '/norestart', '/l*v', ('\"' + " + q(log) + " + '\"'), ('INSTALLFOLDER=\"' + " + q(home) + " + '\"')) -Wait -PassThru; "
+            + "$c = $p.ExitCode; if ($c -eq 0 -or $c -eq 3010) { Start-Process -FilePath " + q(exe) + " -ArgumentList '--updated " + LauncherVersion + "' -WorkingDirectory " + q(home) + " } "
+            + "else { Start-Process -FilePath " + q(exe) + " -ArgumentList ('--update-failed ' + $c) -WorkingDirectory " + q(home) + " }";
+        Say("Kara Launcher " + ver + ": запускаю установщик, лончер закроется и откроется снова…");
+        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+            "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(ps)));
+        psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.WorkingDirectory = dl;
+        Process.Start(psi);
+    }
     void AfterUpdate() {
+        if (UpdateFailed != null) { status.Text = "Установщик не обновил Kara Launcher (код " + UpdateFailed + "), осталась версия " + LauncherVersion + ". Журнал установщика — в папке downloads."; return; }
         if (UpdatedFrom == null) return;
         status.Text = "Kara Launcher обновлён: " + UpdatedFrom + " → " + LauncherVersion + ".";
         var tm = new Timer { Interval = 3000 };
         tm.Tick += (s, e) => { tm.Stop(); tm.Dispose(); try { File.Delete(Path.Combine(homeDir, "KaraLauncher.old.exe")); } catch { } };
         tm.Start();
     }
-    // an installed VODKA or Bandaid older than the one this launcher installs: offered once a start
-    void CheckBuildUpdates() {
-        string builds = Path.Combine(homeDir, "builds"); if (installing || !Directory.Exists(builds)) return;
-        foreach (var kind in new[] { "vodka", "bandaid" }) {
-            string pinned = kind == "vodka" ? VodkaVer : BandaidVer, prefix = kind == "vodka" ? "VODKA-" : "Bandaid-";
-            if (Directory.Exists(Path.Combine(builds, prefix + pinned))) continue;
-            string older = OlderBuild(Path.Combine(builds, prefix + pinned));
-            if (older == null) continue;
-            string name = (kind == "vodka" ? "VODKA " : "Bandaid ");
-            asking = true; DialogResult ans;
-            try { ans = MessageBox.Show(this, "Есть " + name + pinned + ", у тебя " + VerName(older) + ".\n\nОбновить сборку? Кэш шейдеров, логи и раскладка клавиш перейдут в новую версию, сейвы общие.", "Kara Launcher", MessageBoxButtons.YesNo, MessageBoxIcon.Question); } finally { asking = false; }
-            if (ans == DialogResult.Yes) { StartInstall(kind); return; }
-        }
-    }    static bool GameRunning() {
+    static bool GameRunning() {
         foreach (var n in new[] { "vodka", "bandaid", "larp", "larp-kara" })
             foreach (var p in Process.GetProcessesByName(n)) {
                 try { if (!p.HasExited) return true; } catch { return true; }  // one that has exited but whose teardown hangs in the driver no longer counts
             }
         return false;
-    }
-    // ---- the first run: the game's folder, the card, installing VODKA or Bandaid ----
-    public bool AutoInstall;  // --install: no question before installing VODKA
+    }    // ---- the first run: the game's folder, the card, the first build; the exe's own place ----
+    public bool AutoInstall;  // --install: no question before installing the newest VODKA
     static string gpuName = "GPU"; static bool gpuNvidia;
     static void DetectGpu() {
         try {
@@ -1783,221 +1840,80 @@ class MainForm : Form {
             }
         }
         return false;
-    }    protected override void OnShown(EventArgs e) {
+    }
+    protected override void OnShown(EventArgs e) {
         base.OnShown(e);
         if (snapshotting) return;
         BeginInvoke((Action)(() => {
             AfterUpdate();
+            if (MoveOutOfDownloads()) return;
             CheckLauncherUpdate();  // whatever happens with the questions below
             if (!GameOk()) { status.Text = "Сначала укажи папку с игрой."; if (!AskGameDir()) { status.Text = "Не выбрана папка игры: страница «Сборка» → «Папка игры…»."; return; } }
-            if (verDirs.Count == 0) { if (AutoInstall) StartInstall("vodka"); else OfferInstall(); }
-            else CheckBuildUpdates();
+            if (verDirs.Count == 0) OfferInstall();
         }));
     }
+    // the portable exe started from Downloads or the desktop, nothing of it there yet: builds and saves take gigabytes next to it,
+    // so it offers to copy itself into a folder of its own and start from there
+    bool MoveOutOfDownloads() {
+        if (legacy || verDirs.Count > 0 || File.Exists(Path.Combine(homeDir, "game-dir.txt")) || Directory.Exists(Path.Combine(homeDir, "builds")) || Directory.Exists(Path.Combine(homeDir, "data"))) return false;
+        string here = homeDir.TrimEnd('\\'), prof = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var spots = new List<string> { Path.Combine(prof, "Downloads"), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), Path.GetTempPath().TrimEnd('\\') };
+        if (!spots.Exists(x => !string.IsNullOrEmpty(x) && string.Equals(x.TrimEnd('\\'), here, StringComparison.OrdinalIgnoreCase))) return false;
+        asking = true;
+        try {
+            if (MessageBox.Show(this, "Kara Launcher хранит рядом с собой сборки, кэш шейдеров и сейвы — это несколько гигабайт, а он запущен из папки «" + Path.GetFileName(here) + "».\n\nВыбрать для лончера отдельную папку? Он скопирует себя туда и запустится оттуда (например, D:\\Games\\Kara Launcher).\n\n«Нет» — остаться здесь.", "Kara Launcher", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return false;
+            using (var fb = new FolderBrowserDialog { Description = "Папка для Kara Launcher: здесь будут сборки, кэш шейдеров и сейвы", ShowNewFolderButton = true }) {
+                if (fb.ShowDialog(this) != DialogResult.OK) return false;
+                string to = fb.SelectedPath;
+                if (string.Equals(to.TrimEnd('\\'), here, StringComparison.OrdinalIgnoreCase)) return false;
+                if (Directory.GetFileSystemEntries(to).Length > 0 && !File.Exists(Path.Combine(to, "KaraLauncher.exe"))) to = Path.Combine(to, "Kara Launcher");
+                Directory.CreateDirectory(to);
+                string exe = Path.Combine(to, "KaraLauncher.exe");
+                File.Copy(Application.ExecutablePath, exe, true);
+                Process.Start(new ProcessStartInfo(exe, "--moved") { UseShellExecute = false, WorkingDirectory = to });
+                Application.Exit(); return true;
+            }
+        } catch (Exception ex) { MessageBox.Show(this, "Не получилось перенести лончер: " + ex.Message + "\n\nОн останется здесь.", "Kara Launcher", MessageBoxButtons.OK, MessageBoxIcon.Warning); return false; }
+        finally { asking = false; }
+    }
+    // no build yet: the newest VODKA, once its release list has come from GitHub
+    bool offerPending;
     void OfferInstall() {
         if (installing) return;
-        string q = gpuNvidia
-            ? "Сборка ещё не установлена.\n\nСкачать VODKA " + VodkaVer + " (официальный релиз skuza-oss/vodka) с RT-фиксом Kara для NVIDIA?\nЭто около 250 МБ и пара минут.\n\nBandaid " + BandaidVer + " можно поставить на странице «Сборка»."
-            : "Сборка ещё не установлена.\n\nVODKA работает только на видеокартах NVIDIA, а здесь найдена «" + gpuName + "». Всё равно скачать VODKA " + VodkaVer + "?\n\nBandaid " + BandaidVer + " можно поставить на странице «Сборка».";
-        asking = true; DialogResult ans;
-        try { ans = MessageBox.Show(this, q, "Kara Launcher", MessageBoxButtons.YesNo, gpuNvidia ? MessageBoxIcon.Question : MessageBoxIcon.Warning); } finally { asking = false; }
-        if (ans == DialogResult.Yes) StartInstall("vodka");
-        else status.Text = "Сборку можно поставить потом: страница «Сборка».";
-    }
-    bool headless;
-    void Say(string t) {
-        if (headless) { try { File.AppendAllText(Path.Combine(homeDir, "install-cli.log"), DateTime.Now.ToString("HH:mm:ss ") + t + "\r\n", new UTF8Encoding(false)); } catch { } return; }
-        try { BeginInvoke((Action)(() => { status.Text = t; })); } catch { }
-    }
-    // --install-only [vodka|bandaid]: the install without the window (a script, a test); the exit code says how it went
-    public int InstallHeadless(string kind) {
-        headless = true;
-        try { string d = kind == "bandaid" ? DoInstallBandaid() : DoInstallVodka(); Say("OK " + d + (gpuNvidia ? " (RT fix applied)" : " (no RT fix: not NVIDIA)")); return 0; }
-        catch (Exception ex) { Say("FAIL " + ex.Message); return 1; }
-    }
-    void SetInstallButtons(bool on) {
-        play.Enabled = on; warm.Enabled = on; installBtn.Enabled = on; installBdBtn.Enabled = on;
-        play.Invalidate(); warm.Invalidate(); installBtn.Invalidate(); installBdBtn.Invalidate();
-    }
-    void StartInstall(string kind) {
-        if (installing) return;
-        if (GameRunning()) { status.Text = "Сначала закрой игру."; return; }
-        installing = true; SetInstallButtons(false);
-        ShowPage(0);
-        var th = new System.Threading.Thread(() => {
-            string dir = null, err = null;
-            try { dir = kind == "bandaid" ? DoInstallBandaid() : DoInstallVodka(); } catch (Exception ex) { err = ex.Message; }
-            try { BeginInvoke((Action)(() => InstallDone(dir, err, kind))); } catch { }
-        });
-        th.IsBackground = true; th.Start();
-    }    string DoInstallVodka() {
-        ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;  // TLS 1.2
-        string builds = Path.Combine(homeDir, "builds"), dl = Path.Combine(homeDir, "downloads");
-        Directory.CreateDirectory(builds); Directory.CreateDirectory(dl);
-        string zip = Path.Combine(dl, "vodka-win64-" + VodkaVer + ".zip");
-        Fetch(VodkaZipUrl, zip, VodkaZipSha, "VODKA " + VodkaVer);
-        string dir = Path.Combine(builds, "VODKA-" + VodkaVer), tmp = dir + ".part", bin = Path.Combine(tmp, "bin");
-        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
-        Say("Распаковываю VODKA " + VodkaVer + "…");
-        ZipFile.ExtractToDirectory(zip, bin);
-        if (!File.Exists(Path.Combine(bin, "vodka.exe"))) throw new Exception("в архиве VODKA нет vodka.exe");
-        Say("Ставлю D3D12, DLSS, Streamline, FSR и SDL3 (скрипт VODKA; 2–8 минут, как быстро отдаёт GitHub)…");
-        RunRuntimes(bin, Path.Combine(tmp, "install.log"));
-        bool fixedRt = false;
-        if (gpuNvidia) { Say("Накладываю RT-фикс Kara…"); ApplyRtFix(bin, Path.Combine(dl, "kara-rtfix-vodka-" + VodkaVer + ".zip"), RtfixUrl, RtfixSha); fixedRt = true; }
-        File.WriteAllLines(Path.Combine(tmp, "BUILD.txt"), new[] {
-            "VODKA " + VodkaVer + " — официальный релиз skuza-oss/vodka, SHA-256 архива сверен",
-            fixedRt ? "•  + RT-фикс Kara: 11 шейдеров света и теней с непрозрачными лучами (larpcity/larp #3813); оригиналы в bin\\shader-replace-orig" : "•  RT-фикс Kara не наложен (видеокарта не NVIDIA)",
-            "•  D3D12 Agility, DLSS, Streamline, FSR, SDL3 — скриптом VODKA get-runtimes.ps1, с проверкой сумм",
-            "•  Установлено Kara Launcher " + LauncherVersion + " " + DateTime.Now.ToString("dd.MM.yyyy HH:mm"),
-            "•  Только NVIDIA. Генерация кадров DLSS — через Streamline" }, new UTF8Encoding(true));
-        return Settle(dir, tmp);
-    }
-    string DoInstallBandaid() {
-        ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;  // TLS 1.2
-        string builds = Path.Combine(homeDir, "builds"), dl = Path.Combine(homeDir, "downloads");
-        Directory.CreateDirectory(builds); Directory.CreateDirectory(dl);
-        string zip = Path.Combine(dl, "bandaid-" + BandaidVer + ".zip");
-        Fetch(BandaidZipUrl, zip, BandaidZipSha, "Bandaid " + BandaidVer);
-        string dir = Path.Combine(builds, "Bandaid-" + BandaidVer), tmp = dir + ".part", x = dir + ".unzip";
-        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
-        if (Directory.Exists(x)) Directory.Delete(x, true);
-        Say("Распаковываю Bandaid " + BandaidVer + " (около 150 МБ)…");
-        ZipFile.ExtractToDirectory(zip, x);
-        // the package is one folder, bandaid\: bin\ (bandaid.exe, D3D12, DLSS, FSR, Streamline, shader-replace), src\ and the rest
-        string root = Path.Combine(x, "bandaid"); if (!Directory.Exists(root)) root = x;
-        if (!File.Exists(Path.Combine(root, @"bin\bandaid.exe"))) throw new Exception("в архиве Bandaid нет bin\\bandaid.exe");
-        Directory.Move(root, tmp);
-        if (Directory.Exists(x)) Directory.Delete(x, true);
-        string bin = Path.Combine(tmp, "bin");
-        foreach (var need in new[] { @"D3D12\D3D12Core.dll", @"dlss\nvngx_dlss.dll", @"fsr\amd_fidelityfx_loader_dx12.dll" })
-            if (!File.Exists(Path.Combine(bin, need))) throw new Exception("в архиве Bandaid нет bin\\" + need);
-        bool fixedRt = false;
-        if (gpuNvidia) { Say("Накладываю RT-фикс Kara…"); ApplyRtFix(bin, Path.Combine(dl, "kara-rtfix-bandaid-" + BandaidVer + ".zip"), RtfixBdUrl, RtfixBdSha); fixedRt = true; }
-        string theirs = Path.Combine(tmp, "BUILD.txt"); if (File.Exists(theirs)) File.Move(theirs, Path.Combine(tmp, "BUILD-bandaid.txt"));
-        File.WriteAllLines(Path.Combine(tmp, "BUILD.txt"), new[] {
-            "Bandaid " + BandaidVer + " — официальный релиз dasidk/bandaid, SHA-256 архива сверен; исходники в src\\",
-            fixedRt ? "•  + RT-фикс Kara: 11 шейдеров света и теней с непрозрачными лучами (larpcity/larp #3813); оригиналы в bin\\shader-replace-orig" : "•  RT-фикс Kara не наложен (видеокарта не NVIDIA)",
-            "•  D3D12, DLSS, FSR и Streamline — из архива Bandaid",
-            "•  Установлено Kara Launcher " + LauncherVersion + " " + DateTime.Now.ToString("dd.MM.yyyy HH:mm"),
-            "•  Быстрее Larp за счёт работы процессора; первый запуск около 15 минут собирает шейдеры в меню, дальше старт меньше минуты" }, new UTF8Encoding(true));
-        return Settle(dir, tmp);
-    }
-    // publish the new build, then bring the shader cache, logs and key bindings over from what it replaces (the same
-    // version reinstalled, else the newest installed older version). The old folder goes only when all of that came
-    // over and nothing else of the player's is in it; an earlier .old is never deleted here
-    string Settle(string dir, string tmp) {
-        string from = null, prev = dir + ".old";
-        if (Directory.Exists(dir)) {
-            if (Directory.Exists(prev)) prev = dir + ".old-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-            Directory.Move(dir, prev); from = prev;
-        }
-        else if (Directory.Exists(prev)) from = prev;  // a publish that stopped halfway: the previous install waits there
-        else from = OlderBuild(dir);
-        try { Directory.Move(tmp, dir); }
-        catch { if (from != null && from.StartsWith(dir + ".old", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(dir)) { try { Directory.Move(from, dir); } catch { } } throw; }
-        if (from != null) {
-            bool all = true;
-            foreach (var sub in new[] { "cache", "logs" }) {
-                string a = Path.Combine(from, sub), b = Path.Combine(dir, sub);
-                if (!Directory.Exists(a)) continue;
-                try { if (!Directory.Exists(b)) Directory.Move(a, b); else all = false; } catch { all = false; }
-            }
-            foreach (var f in new[] { "bindings.ini", "controls.ini" }) { string a = Path.Combine(from, f); try { if (File.Exists(a)) File.Copy(a, Path.Combine(dir, f), true); } catch { all = false; } }
-            if (all) {
-                foreach (var e in Directory.GetFileSystemEntries(from)) {
-                    string n = Path.GetFileName(e);
-                    if (n.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) || n.Equals("install.log", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (!File.Exists(Path.Combine(dir, n)) && !Directory.Exists(Path.Combine(dir, n))) { all = false; break; }  // not the build's own: the player's
-                }
-            }
-            if (all) { try { Directory.Delete(from, true); } catch { } }
-        }
-        return dir;
-    }    // the newest installed build of the kind `dir` names (VODKA-x.y.z, Bandaid-x.y.z) older than its version, or null
-    static string OlderBuild(string dir) {
-        string name = Path.GetFileName(dir), root = Path.GetDirectoryName(dir); int dash = name.IndexOf('-'); Version want;
-        if (dash < 0 || !Directory.Exists(root) || !Version.TryParse(name.Substring(dash + 1), out want)) return null;
-        string best = null; Version bestV = null;
-        foreach (var d in Directory.GetDirectories(root, name.Substring(0, dash + 1) + "*")) {
-            Version v; string n = Path.GetFileName(d);
-            if (!Version.TryParse(n.Substring(dash + 1), out v) || v >= want) continue;
-            if (!File.Exists(Path.Combine(d, @"bin\vodka.exe")) && !File.Exists(Path.Combine(d, @"bin\bandaid.exe"))) continue;
-            if (bestV == null || v > bestV) { best = d; bestV = v; }
-        }
-        return best;
-    }
-    void Fetch(string url, string path, string sha, string label) {
-        if (File.Exists(path) && Sha256(path) == sha) return;
-        string part = path + ".part";
-        var req = (HttpWebRequest)WebRequest.Create(url);
-        req.UserAgent = "KaraLauncher/" + LauncherVersion; req.AllowAutoRedirect = true; req.Timeout = 30000; req.ReadWriteTimeout = 60000;
-        using (var resp = (HttpWebResponse)req.GetResponse())
-        using (var src = resp.GetResponseStream())
-        using (var dst = File.Create(part)) {
-            long total = resp.ContentLength, got = 0; var buf = new byte[1 << 16]; int n; DateTime last = DateTime.MinValue;
-            while ((n = src.Read(buf, 0, buf.Length)) > 0) {
-                dst.Write(buf, 0, n); got += n;
-                if ((DateTime.Now - last).TotalMilliseconds > 250) { last = DateTime.Now; Say("Скачиваю " + label + "… " + Mb(got) + (total > 0 ? " из " + Mb(total) : "") + " МБ"); }
-            }
-        }
-        string h = Sha256(part);
-        if (h != sha) { try { File.Delete(part); } catch { } throw new Exception(label + ": контрольная сумма не совпала (" + h.Substring(0, 12) + "…), файл удалён"); }
-        if (File.Exists(path)) File.Delete(path);
-        File.Move(part, path);
-    }
-    static string Sha256(string f) { using (var st = File.OpenRead(f)) using (var h = SHA256.Create()) return BitConverter.ToString(h.ComputeHash(st)).Replace("-", "").ToLowerInvariant(); }
-    static string Mb(long b) { return (b / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture); }
-    void RunRuntimes(string bin, string log) {
-        string script = Path.Combine(bin, @"scripts\get-runtimes.ps1");
-        if (!File.Exists(script)) throw new Exception("в архиве VODKA нет scripts\\get-runtimes.ps1");
-        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-            "-NoProfile -ExecutionPolicy Bypass -Command \"& '" + script.Replace("'", "''") + "' -Destination '" + bin.Replace("'", "''") + "' -Components D3D12,DLSS,DLSSRR,Streamline,MFG,FSR,SDL3\"");
-        psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
-        var sb = new StringBuilder();
-        using (var p = new Process { StartInfo = psi }) {
-            DataReceivedEventHandler add = (s, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
-            p.OutputDataReceived += add; p.ErrorDataReceived += add;
-            p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine(); p.WaitForExit();
-            lock (sb) File.WriteAllText(log, sb.ToString(), new UTF8Encoding(true));
-            if (p.ExitCode != 0) throw new Exception("скрипт VODKA get-runtimes.ps1 завершился с кодом " + p.ExitCode + ", подробности: " + log);
-        }
-        foreach (var need in new[] { @"D3D12\D3D12Core.dll", @"dlss\nvngx_dlss.dll", @"streamline\sl.interposer.dll", @"fsr\amd_fidelityfx_loader_dx12.dll" })
-            if (!File.Exists(Path.Combine(bin, need))) throw new Exception("после скрипта VODKA нет " + need + ", подробности: " + log);
-    }
-    // the 11 opaque-ray programs in place of the build's own; its own kept in shader-replace-orig
-    void ApplyRtFix(string bin, string zip, string url, string sha) {
-        Fetch(url, zip, sha, "RT-фикс Kara");
-        string sr = Path.Combine(bin, "shader-replace"), orig = Path.Combine(bin, "shader-replace-orig");
-        Directory.CreateDirectory(orig);
-        int n = 0;
-        using (var a = ZipFile.OpenRead(zip))
-            foreach (var en in a.Entries) {
-                if (!Regex.IsMatch(en.Name, @"^[0-9a-f]{16}\.compute\.dxil$")) continue;
-                string to = Path.Combine(sr, en.Name);
-                if (!File.Exists(to)) throw new Exception("RT-фикс: в этой сборке нет " + en.Name);
-                File.Copy(to, Path.Combine(orig, en.Name), true);
-                en.ExtractToFile(to, true); n++;
-            }
-        if (n != 11) throw new Exception("RT-фикс: в архиве " + n + " шейдеров вместо 11");
-    }
-    void InstallDone(string dir, string err, string kind) {
-        string name = kind == "bandaid" ? "Bandaid " + BandaidVer : "VODKA " + VodkaVer;
-        installing = false; SetInstallButtons(true);
-        if (err != null) {
-            status.Text = "Установка не удалась: " + err;
-            MessageBox.Show(this, "Установка " + name + " не удалась:\n\n" + err + "\n\nМожно попробовать ещё раз на странице «Сборка».", "Kara Launcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        List<PortRelease> l;
+        if (!releases.TryGetValue("vodka", out l) || l.Count == 0) {
+            offerPending = true;
+            if (fetching) status.Text = "Загружаю с GitHub список версий…";
+            else { status.Text = "Нет списка версий с GitHub — проверь интернет. Сборку можно поставить на странице «Сборка»."; FetchReleases(true); }
             return;
         }
-        FindVersions();
-        cVer.Items.Clear(); foreach (var d in verDirs) cVer.Items.Add(VerLabel(d));
-        int at = verDirs.FindIndex(x => string.Equals(x, dir, StringComparison.OrdinalIgnoreCase));
-        if (verDirs.Count > 0) SwitchVersion(verDirs[Math.Max(0, at)]);
-        if (at >= 0 && cVer.SelectedIndex != at) cVer.SelectedIndex = at;
-        cVer.Invalidate();
-        status.Text = name + " установлен" + (gpuNvidia ? " с RT-фиксом Kara" : "") + ". Жми «ИГРАТЬ»: первый запуск " + (kind == "bandaid" ? "около 15 минут" : "15–20 минут") + " собирает шейдеры в меню, дальше старт меньше минуты.";
+        offerPending = false;
+        var r = l[0];
+        string q = "Сборка ещё не установлена.\n\nСкачать VODKA " + r.Ver + " — последний официальный релиз skuza-oss/vodka" + (gpuNvidia ? ", с RT-фиксом Kara для NVIDIA?" : "?")
+            + "\nЭто " + (r.Size > 0 ? "около " + Math.Round(r.Size / 1048576.0) + " МБ и " : "") + "несколько минут.\n\n"
+            + (gpuNvidia ? "" : "Видеокарта «" + gpuName + "» — не NVIDIA: RT-фикс Kara ей не нужен.\n\n")
+            + "Другой порт (Bandaid, Larp) или версию можно выбрать на странице «Сборка».";
+        DialogResult ans = DialogResult.Yes;
+        if (!AutoInstall) { asking = true; try { ans = MessageBox.Show(this, q, "Kara Launcher", MessageBoxButtons.YesNo, MessageBoxIcon.Question); } finally { asking = false; } }
+        if (ans == DialogResult.Yes) StartPortInstall(r, false);
+        else status.Text = "Сборку можно поставить потом: страница «Сборка».";
     }
-    void WriteIni() {
+    void AfterReleases() { if (offerPending && verDirs.Count == 0 && !installing && !asking) OfferInstall(); }
+    // --install-only [vodka|bandaid|larp]: the newest release without the window
+    public int InstallHeadless(string kind) { return InstallHeadless(kind, "latest"); }
+    void SetInstallButtons(bool on) { SetBusy(!on); }
+    // the RT fixes this release carries, by the SHA-256 of the build's own program (rtfix\lib in the repository)
+    static bool FromBundle(string sha, string to) {
+        try {
+            using (var st = typeof(MainForm).Assembly.GetManifestResourceStream("rtfix." + sha + ".dxil")) {
+                if (st == null) return false;
+                string part = to + ".part";
+                using (var f = File.Create(part)) st.CopyTo(f);
+                if (File.Exists(to)) File.Delete(to);
+                File.Move(part, to); return true;
+            }
+        } catch { return false; }
+    }    void WriteIni() {
         if (!File.Exists(iniPath)) return;
         var v = new Dictionary<string, string>();
         v["resolution"] = cRes.SelectedItem;

@@ -6,6 +6,9 @@ Kara Launcher puts these programs in place of the build's own on NVIDIA cards. E
 | --- | --- | --- |
 | `vodka-0.6.3/` | [VODKA](https://github.com/skuza-oss/vodka) 0.6.3 (`shaders/replace`, unchanged since 0.5.5) | release asset `kara-rtfix-vodka-0.6.3.zip` (launcher 1.0.0) |
 | `bandaid-1.0.7/` | [Bandaid](https://github.com/dasidk/bandaid) 1.0.7 (`src\shaders\replace` of its release package) | release asset `kara-rtfix-bandaid-1.0.7.zip` (launcher 1.1.0) |
+| `vodka-0.7.0/` | VODKA 0.7.0: 3 programs changed upstream (`a1b20bc47e3c9597`, `e8c962358d862e3f`, `afeea48bbb9913ad`), the other 8 are those of 0.6.3 | `lib/` (launcher 1.3.0) |
+
+Since 1.3.0 the launcher carries its fixes inside the exe: [`lib/`](lib/index.tsv) holds them named by the SHA-256 of the build's own program (`bin\shader-replace\<id>.compute.dxil`), so one fix serves every release that ships the same program. A program it has no fix for is patched and compiled on the user's PC when the Windows SDK's `dxc.exe` is there (same patch, same flags as below); otherwise that build installs without the fix.
 
 | Program | What it is |
 | --- | --- |
