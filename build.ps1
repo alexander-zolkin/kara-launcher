@@ -28,7 +28,7 @@ if ($Package) {
   [IO.Compression.ZipFile]::CreateFromDirectory((Split-Path $stage), "$dist\KaraLauncher-$ver.zip", [IO.Compression.CompressionLevel]::Optimal, $false)
   Copy-Item "$out\KaraLauncher.exe" "$dist\KaraLauncher.exe"
   & powershell -NoProfile -ExecutionPolicy Bypass -File "$root\installer\make-art.ps1" -Root $root -Out "$out\installer" | Out-Null
-  & $Wix build -arch x64 -culture ru-RU -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "Version=$ver" -d "Root=$root" -d "Exe=$out\KaraLauncher.exe" -d "Art=$out\installer" `
+  & $Wix build -arch x64 -culture ru-RU -loc "$root\installer\ru-RU.wxl" -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d "Version=$ver" -d "Root=$root" -d "Exe=$out\KaraLauncher.exe" -d "Art=$out\installer" `
     -o "$dist\KaraLauncher-$ver.msi" "$root\installer\KaraLauncher.wxs"
   if ($LASTEXITCODE) { throw "wix failed ($LASTEXITCODE)" }
   Remove-Item "$dist\*.wixpdb" -ErrorAction SilentlyContinue
